@@ -43,4 +43,13 @@ check "prior hook failure still blocks"    "$(human git push origin feat)" 1
 bash "$install" --uninstall >/dev/null
 check "uninstall restores prior hook"      "$(grep -c 'exit 1' .git/hooks/pre-push)" 1
 check "uninstall removes guard copy"       "$([ -e .git/hooks/agent-loop-push-guard.py ] && echo yes || echo no)" no
+# a hooks dir inside the repo (husky) is refused, leaving the tree clean
+git config core.hooksPath .husky; mkdir -p .husky
+out=$(bash "$install" 2>&1); check "in-repo hooks dir refused" "$?" 1
+check "in-repo refusal says why"   "$(printf '%s' "$out" | grep -c 'inside the repo')" 1
+check "in-repo: nothing written"   "$(ls -A .husky | wc -l | tr -d ' ')" 0
+# run straight from the plugin (the husky route) still blocks agents
+printf '#!/bin/sh\nexec python3 "%s/hooks/git-pre-push.py" "$@"\n' "$here" > .husky/pre-push; chmod +x .husky/pre-push
+check "plugin-path hook blocks agent" "$(agent git push origin feat:main)" 1
+git config --unset core.hooksPath
 exit $fail

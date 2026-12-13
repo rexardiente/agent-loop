@@ -9,6 +9,19 @@ uninstall=0
 [ "${1:-}" = "--uninstall" ] && { uninstall=1; shift; }
 cd "${1:-.}"
 hooks=$(git rev-parse --path-format=absolute --git-path hooks)
+# A hooks dir inside the work tree (husky's .husky/, a committed hooks/ folder) would leave
+# changed files in the repo, and ship-pr refuses to ship a dirty tree.
+gitdir=$(git rev-parse --path-format=absolute --git-common-dir)
+top=$(git rev-parse --show-toplevel 2>/dev/null || true)
+case "$hooks/" in
+  "$gitdir"/*) ;;
+  *) if [ -n "$top" ] && case "$hooks/" in "$top"/*) true ;; *) false ;; esac; then
+       echo "install-git-hook: hooks dir $hooks is inside the repo (husky or core.hooksPath)." >&2
+       echo "install-git-hook: installing would change tracked files, so it was not installed." >&2
+       echo "install-git-hook: add 'python3 $here/hooks/git-pre-push.py \"\$@\"' to that pre-push hook instead." >&2
+       exit 1
+     fi ;;
+esac
 mkdir -p "$hooks"
 hook="$hooks/pre-push" marker="agent-loop pre-push"
 ours() { [ -f "$hook" ] && grep -q "$marker" "$hook"; }
