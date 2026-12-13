@@ -9,6 +9,7 @@ git init -q --bare "$t/origin.git"
 git clone -q "$t/origin.git" "$t/w" 2>/dev/null; cd "$t/w"
 git checkout -q -b main
 mkdir .claude; echo development > .claude/ship-base
+printf '#!/bin/sh\nexit 0\n' > .claude/verify.sh; chmod +x .claude/verify.sh  # opted in
 git add -A; git commit -qm init; git push -q origin main; git remote set-head origin main
 fail=0
 check() { [ "$2" = "$3" ] && echo "ok   $1" || { echo "FAIL $1 (want '$3', got '$2')"; fail=1; }; }
@@ -113,4 +114,28 @@ git checkout -q feat
 printf 'release/*\n' > .claude/protected-branches
 block 'git push origin release/2.0'
 allow 'git push origin releases-notes'
+# direct merges (was merge-guard.sh)
+block 'gh pr merge 12 --squash'
+block 'gh api -X PUT repos/o/r/pulls/12/merge'
+block 'bash -c "gh pr merge 12"'
+allow 'gh api repos/o/r/pulls/12/merge'
+allow 'bash ship-pr.sh --title x'
+
+# opt-in per repo, and workspaces of repos (cloned or symlinked)
+ws=$(mktemp -d); ext=$(mktemp -d); trap 'rm -rf "$t" "$ws" "$ext"' EXIT
+git init -q "$ws/plain"; git -C "$ws/plain" commit -q --allow-empty -m init
+git clone -q "$t/origin.git" "$ext/linked" 2>/dev/null; ln -s "$ext/linked" "$ws/linked"
+ln -s "$t/w" "$ws/opted"
+allow 'git push origin main'                      "$ws/plain"
+allow 'gh pr merge 3'                             "$ws/plain"
+allow 'git config core.hooksPath .husky'          "$ws/plain"
+block 'cd opted && git push origin main'          "$ws"
+block 'git -C opted push origin main'             "$ws"
+block 'cd opted && gh pr merge 3'                 "$ws"
+allow 'cd plain && git push origin main'          "$ws"
+allow 'cd plain && gh pr merge 3'                 "$ws"
+block 'rm opted/.git/hooks/pre-push'              "$ws"
+allow 'cd linked && git push origin main'         "$ws"   # symlinked, not opted in
+mkdir -p "$ext/linked/.claude"; printf '#!/bin/sh\nexit 0\n' > "$ext/linked/.claude/verify.sh"; chmod +x "$ext/linked/.claude/verify.sh"
+block 'cd linked && git push origin main'         "$ws"   # symlinked, now opted in
 exit $fail

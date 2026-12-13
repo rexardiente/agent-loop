@@ -24,4 +24,37 @@ check "unchanged tree -> no rerun"      "$(run s3; wc -l < "$log" | tr -d ' ')" 
 1"
 rm ok
 check "file change invalidates cache"   "$(run s4)" 2
+
+# workspace: a folder of repos, not itself a repo (CLAUDE_PROJECT_DIR is how Claude Code tells hooks)
+ws=$(mktemp -d); trap 'rm -rf "$t" "$ws"' EXIT; mkdir -p "$ws/notes"
+for r in opted plain; do git init -q "$ws/$r"; git -C "$ws/$r" commit -q --allow-empty -m init; done
+mkdir "$ws/opted/.claude"; printf '#!/bin/sh\n[ ! -f broken ]\n' > "$ws/opted/.claude/verify.sh"; chmod +x "$ws/opted/.claude/verify.sh"
+wsrun() { printf '{"session_id":"%s","cwd":"/elsewhere"}' "$1" | CLAUDE_PROJECT_DIR="$ws" bash "$gate" 2>"$ws/notes/err" >"$ws/notes/out"; echo $?; }
+check "workspace: nothing changed -> allow"    "$(wsrun w1)" 0
+touch "$ws/plain/broken"
+check "workspace: repo not opted in ignored"   "$(wsrun w1)" 0
+touch "$ws/opted/broken"
+check "workspace: opted repo failing -> block" "$(wsrun w1)" 2
+check "workspace: names the failing repo"      "$(grep -c 'opted/.claude/verify.sh failed' "$ws/notes/err")" 1
+wsrun w1 >/dev/null; wsrun w1 >/dev/null
+check "workspace: retries exhausted -> allow"  "$(wsrun w1)" 0
+check "workspace: says which repo"             "$(grep -c 'failing in opted' "$ws/notes/out")" 1
+rm "$ws/opted/broken"
+check "workspace: fixed -> allow"              "$(wsrun w2)" 0
+check "workspace: cwd used without env"        "$(printf '{"session_id":"w3","cwd":"%s"}' "$ws" | bash "$gate" >/dev/null 2>&1; echo $?)" 0
+touch "$ws/opted/broken"
+check "workspace: cwd fallback still checks"   "$(cd /; printf '{"session_id":"w3","cwd":"%s"}' "$ws" | bash "$gate" >/dev/null 2>&1; echo $?)" 2
+rm -f "$ws/opted/broken"
+# a repo symlinked into the workspace from elsewhere
+ext=$(mktemp -d); trap 'rm -rf "$t" "$ws" "$ext"' EXIT
+git init -q "$ext/linked"; git -C "$ext/linked" commit -q --allow-empty -m init
+mkdir "$ext/linked/.claude"; printf '#!/bin/sh\n[ ! -f broken ]\n' > "$ext/linked/.claude/verify.sh"; chmod +x "$ext/linked/.claude/verify.sh"
+ln -s "$ext/linked" "$ws/via-link"
+check "symlinked repo: passing -> allow"       "$(wsrun s1)" 0
+touch "$ext/linked/broken"
+check "symlinked repo: failing -> block"       "$(wsrun s1)" 2
+check "symlinked repo: named by its link"      "$(grep -c 'via-link/.claude/verify.sh failed' "$ws/notes/err")" 1
+mkdir -p "$ws/opted/sub"; ln -s "$ws/opted/sub" "$ws/sub-link"; rm "$ext/linked/broken"
+check "link into a repo's subfolder skipped"   "$(wsrun s2; grep -c sub-link "$ws/notes/err")" "0
+0"
 exit $fail
