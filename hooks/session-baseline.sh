@@ -19,9 +19,13 @@ while IFS= read -r root; do
   # touched file was written recently). Two sessions in one checkout see each other's
   # half-done changes; a worktree per session keeps them apart.
   if [ "$root" = "$own" ]; then
-    others=$(find "$state" \( -name 'baseline-*' -o -name 'touched-*' \) -mmin -30 2>/dev/null \
-             | sed 's/.*-\([0-9a-f]\{8\}\)[0-9a-f-]*$/\1/' | grep -v "^${sid:0:8}$" | sort -u | tr '\n' ' ')
-    [ -n "$others" ] && warn="agent-loop: another Claude Code session (${others% }) worked in this checkout in the last 30 minutes. Two sessions in one checkout see each other's half-done changes and can block each other's checks. Start this task in its own worktree instead: claude -w <task-name>"
+    # touched-* only: a workspace-root session writes baselines everywhere without working there.
+    others=$(cd "$state" && for f in touched-*; do
+               [ -e "$f" ] || continue
+               id=${f#touched-}; [ "$id" = "$sid" ] && continue          # never itself (resume, compaction)
+               [ -n "$(find "$f" -mmin -30 2>/dev/null)" ] && echo "${id:0:8}"
+             done | sort -u | tr '\n' ' ')
+    [ -n "$others" ] && warn="agent-loop: another Claude Code session (${others% }) worked in this checkout in the last 30 minutes. Two sessions in one checkout see each other's half-done changes and can block each other's checks. Start this task in its own worktree instead: cd <repo> && claude -w <task-name>"
   fi
   # Once per session: SessionStart also fires on resume and after compaction, and a later
   # write would bless whatever the agent had broken by then.

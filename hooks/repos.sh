@@ -33,7 +33,8 @@ exclude_worktrees() {
 }
 
 # A linked worktree (claude -w, a subagent's worktree) starts without node_modules, .env etc.
-# Runs the repo's .claude/worktree-setup.sh once per worktree, from the worktree, with
+# Runs the repo's .claude/worktree-setup.sh in the worktree (again when it or a dependency file
+# changes), with
 # AGENT_LOOP_MAIN_CHECKOUT pointing at the main checkout (to copy .env and the like).
 # Returns the script's status; output goes to stdout/stderr for the caller to report.
 ensure_setup() {
@@ -43,9 +44,14 @@ ensure_setup() {
   cd=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)
   [ "$gd" != "$cd" ] || return 0                      # the main checkout: nothing to set up
   state=$(state_dir "$root")
-  [ -e "$state/setup-done" ] && return 0
+  # Rerun when the setup script or a dependency file changes (a rebase can bring a new lockfile).
+  local key; key=$( { cat "$root/.claude/worktree-setup.sh"
+      git -C "$root" ls-files -s -- '*package.json' '*package-lock.json' '*pnpm-lock.yaml' '*yarn.lock' \
+        '*bun.lock*' '*Gemfile.lock' '*poetry.lock' '*uv.lock' '*Cargo.lock' '*go.sum' '*composer.lock' '*requirements*.txt'
+    } | shasum | cut -d' ' -f1 )
+  [ "$(cat "$state/setup-done" 2>/dev/null)" = "$key" ] && return 0
   # Package installs are heavy: same one-at-a-time, low-priority limiter as the checks.
   (cd "$root" && AGENT_LOOP_MAIN_CHECKOUT="$(dirname "$cd")" \
      bash "$(dirname "${BASH_SOURCE[0]}")/run-limited.sh" bash .claude/worktree-setup.sh) || return 1
-  touch "$state/setup-done"
+  echo "$key" > "$state/setup-done"
 }
