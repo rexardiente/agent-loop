@@ -13,6 +13,7 @@ The team's high-trust coding loop, as one Claude Code plugin: **agent writes goo
 | `hooks/run-limited.sh` | **Machine safety.** Every check run goes through it: only one run per machine at a time (parallel sessions queue), low CPU priority, worker and heap caps (`AGENT_LOOP_CPUS` = half the cores, `AGENT_LOOP_HEAP_MB` = a quarter of RAM, max 4 GB) for `verify.sh` to use. On Linux with systemd it adds hard caps of 50% CPU and 50% RAM. macOS has no per-process RAM cap, so there the worker and heap caps are what hold. |
 | `agents/scout.md` | Cheap Haiku explorer for finding code. |
 | `hooks/push-guard.py` | Blocks a direct `git push` to a protected branch (main, master, the default branch, `.claude/ship-base` and anything in `.claude/protected-branches`). Also catches pushes behind `bash -c`, `eval` and wrappers (`env`, `sudo`, `timeout`, `xargs`…), pushes whose target is only known at run time (`$VAR`, `$(...)`, `xargs`), and `gh api` writes that change branches without a push: ref updates to a protected branch, plus the merges endpoint, contents commits and merge/commit GraphQL mutations for **any** branch (agents have no reason to use them). Known gap: a push in a script file or alias, or a GraphQL mutation read from a file. Agents push feature branches and ship through `ship-pr`. |
+| `hooks/git-pre-push.py` | Optional git `pre-push` hook (`scripts/install-git-hook.sh`). Git runs it for every push however it was started (scripts, aliases, `xargs`, Python), so it covers what the command-text guard can't see. Acts only inside Claude Code (`CLAUDECODE=1`); your own terminal pushes are untouched. |
 | `hooks/pkill-guard.py` | Blocks the macOS `pkill` pattern-flag footgun. |
 
 ## Install (each person or machine, once)
@@ -30,9 +31,10 @@ To try it from a local checkout, run `/plugin marketplace add ~/Development/agen
 2. Merge `templates/settings.json` into `<repo>/.claude/settings.json`. Anyone who clones the repo is then prompted to install the plugin.
 3. Add `templates/CLAUDE.md` to the repo's CLAUDE.md.
 4. Copy `templates/ship-base` to `<repo>/.claude/ship-base` and set the branch agents may merge into. See **Branching models** below.
-5. Optional: copy `templates/risky-paths` to `<repo>/.claude/risky-paths` and edit it. Add `.claude/reviewers` (one GitHub login per line) to request reviews on risky PRs.
+5. Recommended: run `bash <plugin>/scripts/install-git-hook.sh` in each clone (per machine; git hooks aren't committed). It uses git's real hooks dir (respects `core.hooksPath` and worktrees) and keeps any existing `pre-push` hook as `pre-push.local`, which still runs. Tools that regenerate hooks on install (e.g. husky) can overwrite it; rerun after. Remove with `--uninstall`.
+6. Optional: copy `templates/risky-paths` to `<repo>/.claude/risky-paths` and edit it. Add `.claude/reviewers` (one GitHub login per line) to request reviews on risky PRs.
 
-Requires git 2.30+ (`ship-pr` re-ships with `--force-with-lease --force-if-includes`, so it can't wipe fix-up commits someone pushed to the PR branch).
+Requires git 2.31+ (`install-git-hook.sh` uses `--path-format`; `ship-pr` re-ships with `--force-with-lease --force-if-includes`, so it can't wipe fix-up commits someone pushed to the PR branch).
 
 ## Branching models
 
@@ -72,6 +74,7 @@ bash tests/ship-pr.test.sh
 bash tests/run-limited.test.sh
 bash tests/ship-pr-live.test.sh   # full ship path with a fake gh
 bash tests/push-guard.test.sh
+bash tests/git-pre-push.test.sh
 ```
 
 ## Measure trust, not volume

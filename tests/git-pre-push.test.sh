@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Self-test for hooks/git-pre-push.py + scripts/install-git-hook.sh, with real pushes to a local remote.
+# Run: bash tests/git-pre-push.test.sh
+set -u
+here="$(cd "$(dirname "$0")/.." && pwd)"
+install="$here/scripts/install-git-hook.sh"
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+git init -q --bare "$t/origin.git"
+git clone -q "$t/origin.git" "$t/w" 2>/dev/null; cd "$t/w"
+git checkout -q -b main; mkdir .claude; echo development > .claude/ship-base
+git add -A; git commit -qm init; git push -q origin main main:development; git remote set-head origin main
+fail=0
+check() { [ "$2" = "$3" ] && echo "ok   $1" || { echo "FAIL $1 (want '$3', got '$2')"; fail=1; }; }
+tip() { git ls-remote "$t/origin.git" "refs/heads/$1" | cut -c1-40; }
+agent() { CLAUDECODE=1 "$@" >/dev/null 2>&1; echo $?; }
+human() { env -u CLAUDECODE "$@" >/dev/null 2>&1; echo $?; }
+
+# a hook that was already there must keep running
+printf '#!/bin/sh\necho ran >> "%s/prior"\n' "$t" > .git/hooks/pre-push; chmod +x .git/hooks/pre-push
+bash "$install" >/dev/null
+check "keeps prior hook as pre-push.local" "$([ -x .git/hooks/pre-push.local ] && echo yes)" yes
+bash "$install" >/dev/null
+check "reinstall is idempotent"            "$(grep -c 'echo ran' .git/hooks/pre-push.local)" 1
+
+git checkout -q -b feat; echo a > a.txt; git add a.txt; git commit -qm a
+before=$(tip main)
+check "agent: push main refused"           "$(agent git push origin feat:main)" 1
+check "agent: main unchanged"              "$(tip main)" "$before"
+check "agent: push ship-base refused"      "$(agent git push origin feat:development)" 1
+check "agent: delete main refused"         "$(agent git push origin :main)" 1
+printf '#!/bin/sh\ngit push origin feat:main\n' > "$t/sneaky.sh"
+check "agent: push from a script refused"  "$(agent sh "$t/sneaky.sh")" 1
+check "agent: feature branch allowed"      "$(agent git push -u origin feat)" 0
+check "prior hook ran"                     "$([ -s "$t/prior" ] && echo yes)" yes
+check "human: push main allowed"           "$(human git push origin feat:main)" 0
+check "human: main moved"                  "$(tip main)" "$(git rev-parse feat)"
+
+# a failing prior hook still blocks, for agents and humans alike
+printf '#!/bin/sh\nexit 1\n' > .git/hooks/pre-push.local
+echo b >> a.txt; git commit -qam b
+check "prior hook failure still blocks"    "$(human git push origin feat)" 1
+
+bash "$install" --uninstall >/dev/null
+check "uninstall restores prior hook"      "$(grep -c 'exit 1' .git/hooks/pre-push)" 1
+check "uninstall removes guard copy"       "$([ -e .git/hooks/agent-loop-push-guard.py ] && echo yes || echo no)" no
+exit $fail
