@@ -61,7 +61,9 @@ Limits:
 
 ## Parallel sessions: one worktree each
 
-Two sessions in the **same checkout** see each other's half-done changes and can block each other's checks. Give each task its own checkout instead. Claude Code does this with `claude -w <task-name>`, which starts the session in a git worktree under `<repo>/.claude/worktrees/` on its own branch.
+Two sessions in the **same checkout** see each other's half-done changes and can block each other's checks. Give each task its own checkout instead. Claude Code does this with `cd <repo> && claude -w <task-name>`, which starts the session in a git worktree under `<repo>/.claude/worktrees/` on its own branch. Verified with real sessions: a worktree session isn't blocked by another session's broken file in the main checkout, and its own failures are reported by worktree name.
+
+**Start worktree sessions from inside the repo, not the workspace root.** `claude -w` needs a git repo: at a workspace root that isn't one, it refuses. At a workspace root that *is* a repo (with repos linked inside), it isolates only the root repo, and the linked repos stay shared. Workspace-root sessions get neither the isolation nor the warning.
 
 agent-loop supports that:
 - `.claude/worktrees/` is added to the repo's local exclude file, so it never shows in `git status` of the main checkout. No commit is needed.
@@ -69,6 +71,8 @@ agent-loop supports that:
 - **`ship-pr` rebases onto the latest base** before checking and shipping, so checks and CI test what will actually merge. A conflict means `needs-human`, and the branch is left as it was.
 - `ship-pr` merges from inside a worktree without touching the main checkout.
 - A session that starts in a checkout where another session was active in the last 30 minutes **gets a warning** to use `claude -w`.
+
+Tools that scan from the repo root (a root `eslint .`, a broad `tsconfig` include, vitest's default globs) can see `.claude/worktrees/`. Add it to their ignore settings. Per-package tooling, as in rfq-autopilot, isn't affected.
 
 Not solved by worktrees: two tasks editing the same lines still conflict at merge time (you resolve it), and dev servers or databases on fixed ports need different ports per session.
 
