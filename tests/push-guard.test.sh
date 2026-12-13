@@ -125,7 +125,7 @@ allow 'bash ship-pr.sh --title x'
 # opt-in per repo, and workspaces of repos (cloned or symlinked)
 ws=$(mktemp -d); ext=$(mktemp -d); trap 'rm -rf "$t" "$ws" "$ext"' EXIT
 git init -q "$ws/plain"; git -C "$ws/plain" commit -q --allow-empty -m init
-git clone -q "$t/origin.git" "$ext/linked" 2>/dev/null; ln -s "$ext/linked" "$ws/linked"
+git init -q "$ext/linked"; git -C "$ext/linked" remote add origin https://github.com/acme/linked.git; ln -s "$ext/linked" "$ws/linked"  # its own origin: not opted in until it gets verify.sh
 ln -s "$t/w" "$ws/opted"
 allow 'git push origin main'                      "$ws/plain"
 allow 'gh pr merge 3'                             "$ws/plain"

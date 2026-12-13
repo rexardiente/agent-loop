@@ -67,4 +67,7 @@ git checkout -q main
 out=$(bash "$ship" --base main --dry-run 2>&1); check "refuses default branch" "$?" 1
 git checkout -q feat; echo dirty >> src/a.js
 out=$(bash "$ship" --base main --dry-run 2>&1); check "refuses dirty tree" "$?" 1
+nr=$(mktemp -d); out=$(cd "$nr" && bash "$ship" --dry-run 2>&1); rc=$?; rm -rf "$nr"
+check "outside a repo: refused"        "$rc" 1
+check "outside a repo: says cd first"  "$(printf '%s' "$out" | grep -c 'cd into the repo you changed first')" 1
 exit $fail

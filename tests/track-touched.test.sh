@@ -34,4 +34,11 @@ bash_ 'git -C opted log --oneline';                          check "read-only: g
 bash_ 'gh pr view 3' "$ws/opted";                            check "read-only: gh"                    "$(touched "$ws/opted")" no
 bash_ 'cd plain && make';                                    check "Bash in non-opted repo: no mark"  "$([ -d "$ws/plain/.git/agent-loop" ] && echo yes || echo no)" no
 call Bash '{"command":"echo \"unbalanced"}';                 check "unparseable command: no crash"    "$?" 0
+export AGENT_LOOP_STATE="$ws/registry" CLAUDE_PROJECT_DIR="$ws"
+bash_ "$(printf 'cd opted && cat > x.ts <<%sEOF%s\n// don%st do this\nEOF' "'" "'" "'")"; check "heredoc with an apostrophe still marks" "$(touched "$ws/opted")" yes
+call Bash '{"command":12}';                                  check "forced error: fails closed (marks)" "$(touched "$ws/opted")" yes
+bash_ 'find opted -name "*.tmp" -delete';                     check "find -delete marks"               "$(touched "$ws/opted")" yes
+bash_ 'find opted -name "*.ts"';                              check "plain find is read-only"          "$(touched "$ws/opted")" no
+call Write "{\"file_path\":\"$ws/opted/z.ts\"}";               check "registry lists the touched repo"  "$(grep -c "opted$" "$ws/registry/$sid")" 1
+unset AGENT_LOOP_STATE CLAUDE_PROJECT_DIR
 exit $fail

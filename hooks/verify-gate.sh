@@ -17,8 +17,16 @@ limit="$(cd "$(dirname "$0")" && pwd)/run-limited.sh"
 max=${AGENT_LOOP_MAX_RETRIES:-3}
 
 . "$(dirname "$0")/repos.sh"
-repos=()
-while IFS= read -r r; do repos+=("$r"); done < <(list_repos "$base")
+repos=() seen=" "
+add_repo() { local real; real=$(cd "$1" 2>/dev/null && pwd -P) || return 0
+  case "$seen" in *" $real "*) return 0 ;; esac; seen+="$real "; repos+=("$1"); }
+while IFS= read -r r; do add_repo "$r"; done < <(list_repos "$base")
+# Repos this session touched outside the workspace (worktrees elsewhere), from track-touched.py.
+registry="${AGENT_LOOP_STATE:-${TMPDIR:-/tmp}/agent-loop-sessions}/$sid"
+if [ -n "$sid" ] && [ -f "$registry" ]; then
+  while IFS= read -r r; do [ -n "$r" ] && add_repo "$r"; done < "$registry"
+fi
+own=$(git -C "$base" rev-parse --show-toplevel 2>/dev/null || true)
 
 blocked=0 exhausted=() report=
 for root in ${repos[@]+"${repos[@]}"}; do
@@ -33,7 +41,8 @@ for root in ${repos[@]+"${repos[@]}"}; do
   # With a session baseline, only repos this session touched (track-touched.py) are its to fix:
   # another session's changes in the same workspace don't block this one. Without a baseline
   # (plugin enabled mid-session), tracking may be incomplete, so every changed repo is checked.
-  if [ -n "$sid" ] && [ -e "$state/baseline-$sid" ] && [ ! -e "$state/touched-$sid" ]; then continue; fi
+  # The session's own repo is never scoped: single-repo sessions don't depend on tracking.
+  if [ "$root" != "$own" ] && [ -n "$sid" ] && [ -e "$state/baseline-$sid" ] && [ ! -e "$state/touched-$sid" ]; then continue; fi
 
   fails="$state/fails-${sid:-nosession}"
   if out=$(cd "$root" && bash "$limit" "$verify" 2>&1); then

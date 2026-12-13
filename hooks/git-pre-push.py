@@ -10,6 +10,7 @@ shortcut: `git push --no-verify`, `-c core.hooksPath=...` and clearing CLAUDECOD
 blocks those spelled out in a command. Server-side branch protection is the only hard stop.
 """
 import fnmatch, importlib.util, os, subprocess, sys
+sys.dont_write_bytecode = True  # no __pycache__ next to the hook
 
 here = os.path.dirname(os.path.abspath(__file__))
 ZERO = "0" * 40
