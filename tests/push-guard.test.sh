@@ -33,6 +33,12 @@ block 'git status && git push origin main'
 block "git -C $t/w push origin main" /
 block "cd $t/w && git push origin main" /
 block 'GIT_TRACE=0 git push origin main'
+block 'bash -c "git push origin main"'
+block "sh -c 'cd /tmp && git -C $t/w push origin main'"
+block 'zsh -lc "git status; git push origin main"'
+block 'eval "git push origin main"'
+allow 'bash -c "git push origin feat"'
+allow 'bash scripts/build.sh'
 allow 'git push -u origin feat'
 allow 'git push origin feat/maintenance'
 allow 'git push origin main-fix'

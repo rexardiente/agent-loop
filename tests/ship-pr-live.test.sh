@@ -38,4 +38,9 @@ run "CI registers late, then passes" '{} {} {"pending":2} {"pass":2}' "echo b >>
 run "CI fails"                       '{} {"pending":1} {"fail":1,"pass":1}' "echo c >> src/a.js" no yes
 run "repo has no CI"                 '{}' "echo d >> src/a.js" yes no
 run "risky change never merges"      '{"pass":1}' "mkdir -p infra; echo x > infra/x.tf" no yes
+# a bad merge method is refused before anything is pushed or opened
+rm -rf "$FAKE"; mkdir -p "$FAKE"; echo '{"pass":1}' > "$FAKE/checks"
+git checkout -q main; git branch -qD feat 2>/dev/null; git checkout -q -b feat; echo z >> src/a.js; git commit -qam z
+AGENT_LOOP_MERGE_METHOD=fast bash "$ship" --base main >/dev/null 2>&1; check "bad merge method: exit 64" "$?" 64
+check "bad merge method: no PR opened" "$(grep -c '^pr create' "$FAKE/calls" 2>/dev/null || echo 0)" 0
 exit $fail
