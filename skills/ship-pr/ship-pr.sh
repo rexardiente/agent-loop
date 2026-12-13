@@ -82,7 +82,7 @@ echo "$summary"
 [ "$dry" = 1 ] && exit 0
 
 body=$( { [ -n "$body_file" ] && cat "$body_file"; echo; echo "$summary"; } )
-git push -q -u origin "$branch"
+git push -q -u --force-with-lease origin "$branch"  # branch may have been rebased since the last ship
 if gh pr view "$branch" >/dev/null 2>&1; then
   gh pr edit "$branch" --body "$body" >/dev/null
 else
@@ -93,16 +93,17 @@ fi
 url=$(gh pr view "$branch" --json url -q .url)
 
 # If the repo has its own CI, its result is an independent second gate: wait for it.
-ci_wait=${AGENT_LOOP_CI_WAIT:-1800}
+ci_wait=${AGENT_LOOP_CI_WAIT:-1800} ci_poll=${AGENT_LOOP_CI_POLL:-20} ci_grace=${AGENT_LOOP_CI_GRACE:-90}
+[ "$ci_poll" -ge 1 ] || ci_poll=1  # 0 would never advance the clock
 if [ "$decision" = routine ] && [ "$ci_wait" -gt 0 ]; then
   waited=0 counts=
   while :; do
     counts=$(gh pr checks "$branch" --json bucket -q '[.[].bucket]|group_by(.)|map({(.[0]):length})|add // {}' 2>/dev/null || echo '{}')
-    total=$(printf '%s' "$counts" | grep -oE '[0-9]+' | awk '{a+=$1} END{print a+0}')
-    if [ "$total" -eq 0 ] && [ "$waited" -ge 60 ]; then break; fi  # no CI registered within 60s
+    total=$(printf '%s' "$counts" | { grep -oE '[0-9]+' || true; } | awk '{a+=$1} END{print a+0}')
+    if [ "$total" -eq 0 ] && [ "$waited" -ge "$ci_grace" ]; then break; fi  # repo has no CI
     if [ "$total" -gt 0 ] && ! printf '%s' "$counts" | grep -q '"pending"'; then break; fi
     if [ "$waited" -ge "$ci_wait" ]; then counts='{"timeout":1}'; break; fi
-    sleep 20; waited=$(( waited + 20 ))
+    sleep "$ci_poll"; waited=$(( waited + ci_poll ))
   done
   if printf '%s' "$counts" | grep -qE '"(fail|cancel|timeout)"'; then
     decision=needs-human

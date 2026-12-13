@@ -35,7 +35,7 @@ To try it from a local checkout, run `/plugin marketplace add ~/Development/agen
 - `AGENT_LOOP_SKIP=1`: disable the gate for one session.
 - `AGENT_LOOP_MAX_RETRIES=5`: change the retry cap (default 3).
 - `AGENT_LOOP_MAX_FILES` / `AGENT_LOOP_MAX_LINES`: the size limits above which `ship-pr` hands a PR to a human (defaults 30 / 400).
-- `AGENT_LOOP_CI_WAIT=1800`: seconds `ship-pr` waits for the repo's CI (0 = don't wait).
+- `AGENT_LOOP_CI_WAIT=1800`: seconds `ship-pr` waits for the repo's CI (0 = don't wait). `AGENT_LOOP_CI_GRACE=90`: how long it waits for checks to appear before treating the repo as having no CI. `AGENT_LOOP_CI_POLL=20`: seconds between polls.
 - `AGENT_LOOP_CPUS`, `AGENT_LOOP_HEAP_MB`: override the resource caps.
 - State lives in `.git/agent-loop/` (never committed).
 
@@ -49,6 +49,7 @@ Bump `version` in `.claude-plugin/plugin.json`, then push. Teammates get the upd
 bash tests/verify-gate.test.sh
 bash tests/ship-pr.test.sh
 bash tests/run-limited.test.sh
+bash tests/ship-pr-live.test.sh   # full ship path with a fake gh
 ```
 
 ## Measure trust, not volume

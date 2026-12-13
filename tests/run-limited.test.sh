@@ -8,7 +8,8 @@ check() { [ "$2" = "$3" ] && echo "ok   $1" || { echo "FAIL $1 (want '$3', got '
 
 check "exports CPU cap >= 1"  "$(bash "$rl" sh -c '[ "$AGENT_LOOP_CPUS" -ge 1 ] && echo y')" y
 check "heap cap <= 4096"      "$(bash "$rl" sh -c '[ "$AGENT_LOOP_HEAP_MB" -le 4096 ] && echo y')" y
-check "runs at low priority"  "$(bash "$rl" sh -c 'ps -o nice= -p $$ | tr -d " "')" 10
+base=$(ps -o nice= -p $$ | tr -d " "); want=$(( base + 10 > 19 ? 19 : base + 10 ))
+check "runs at low priority"  "$(bash "$rl" sh -c 'ps -o nice= -p $$ | tr -d " "')" "$want"
 check "passes exit code"      "$(bash "$rl" sh -c 'exit 3'; echo $?)" 3
 # two runs at once must not overlap
 log="$TMPDIR/log"

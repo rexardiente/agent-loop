@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# End-to-end test of ship-pr's non-dry path with a fake `gh` (no GitHub).
+# Run: bash tests/ship-pr-live.test.sh
+set -u
+here="$(cd "$(dirname "$0")/.." && pwd)"
+ship="$here/skills/ship-pr/ship-pr.sh"
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+export TMPDIR="$t" AGENT_LOOP_CI_POLL=1 AGENT_LOOP_CI_GRACE=2
+mkdir "$t/bin"
+# Fake gh: PR exists after create; `pr checks` replays $t/checks (one JSON per line, last repeats).
+cat > "$t/bin/gh" <<'GH'
+#!/usr/bin/env bash
+log="$FAKE/calls"; echo "$*" >> "$log"
+case "$1 $2" in
+  "pr view")   [ -f "$FAKE/pr" ] || exit 1; [ "${3:-}" = "--json" ] || [ "${4:-}" = "--json" ] && echo "https://example/pr/1"; exit 0 ;;
+  "pr create") touch "$FAKE/pr" ;;
+  "pr checks") n=$(cat "$FAKE/n" 2>/dev/null || echo 0); echo $((n+1)) > "$FAKE/n"
+               line=$(sed -n "$((n+1))p" "$FAKE/checks"); [ -n "$line" ] || line=$(tail -1 "$FAKE/checks"); echo "$line" ;;
+esac
+exit 0
+GH
+chmod +x "$t/bin/gh"; export PATH="$t/bin:$PATH" FAKE="$t/fake"
+git init -q --bare "$t/origin.git"; git clone -q "$t/origin.git" "$t/w" 2>/dev/null; cd "$t/w"
+git checkout -q -b main; mkdir .claude src; printf '#!/bin/sh\nexit 0\n' > .claude/verify.sh; chmod +x .claude/verify.sh
+echo a > src/a.js; git add -A; git commit -qm init; git push -q origin main
+fail=0
+check() { [ "$2" = "$3" ] && echo "ok   $1" || { echo "FAIL $1 (want '$3', got '$2')"; fail=1; }; }
+run() { # name, checks-sequence, change, expected merged?(yes/no), expected label?(yes/no)
+  rm -rf "$FAKE"; mkdir -p "$FAKE"; printf '%s\n' $2 > "$FAKE/checks"
+  git checkout -q main; git branch -qD feat 2>/dev/null; git checkout -q -b feat
+  eval "$3"; git add -A; git commit -qm "$1"
+  bash "$ship" --base main --title "$1" >/dev/null 2>&1; local rc=$?
+  check "$1: exits 0"   "$rc" 0
+  check "$1: merged"    "$(grep -q '^pr merge' "$FAKE/calls" && echo yes || echo no)" "$4"
+  check "$1: labelled"  "$(grep -q 'add-label needs-human' "$FAKE/calls" && echo yes || echo no)" "$5"
+}
+run "CI registers late, then passes" '{} {} {"pending":2} {"pass":2}' "echo b >> src/a.js" yes no
+run "CI fails"                       '{} {"pending":1} {"fail":1,"pass":1}' "echo c >> src/a.js" no yes
+run "repo has no CI"                 '{}' "echo d >> src/a.js" yes no
+run "risky change never merges"      '{"pass":1}' "mkdir -p infra; echo x > infra/x.tf" no yes
+exit $fail
