@@ -13,6 +13,7 @@ Use this only after the `definition-of-done` skill is satisfied.
    bash "${CLAUDE_SKILL_DIR}/ship-pr.sh" --title "<one-line title>" --body-file <file>
    ```
    Add `--dry-run` first if you want to see the decision without pushing.
+   It rebases onto the latest base first. If that conflicts, the PR goes to a human; don't force it.
 4. Report the outcome as the script prints it:
    - **routine:** the PR was merged. Give the link.
    - **needs-human:** the PR is open with the `needs-human` label. Give the link and each reason. Do not try to get around a reason, e.g. by splitting the change to slip under the size limit or editing `.claude/risky-paths`.

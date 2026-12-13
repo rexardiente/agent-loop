@@ -23,3 +23,29 @@ fingerprint() {
 }
 
 state_dir() { local s; s="$(git -C "$1" rev-parse --absolute-git-dir)/agent-loop"; mkdir -p "$s"; echo "$s"; }
+
+# Keep Claude Code's session worktrees (claude -w -> <repo>/.claude/worktrees/) out of git status
+# in every checkout, without a commit: the repo's local exclude file is shared by its worktrees.
+exclude_worktrees() {
+  local ex; ex="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)/info/exclude"
+  mkdir -p "$(dirname "$ex")"
+  grep -qxF '.claude/worktrees/' "$ex" 2>/dev/null || echo '.claude/worktrees/' >> "$ex"
+}
+
+# A linked worktree (claude -w, a subagent's worktree) starts without node_modules, .env etc.
+# Runs the repo's .claude/worktree-setup.sh once per worktree, from the worktree, with
+# AGENT_LOOP_MAIN_CHECKOUT pointing at the main checkout (to copy .env and the like).
+# Returns the script's status; output goes to stdout/stderr for the caller to report.
+ensure_setup() {
+  local root=$1 gd cd state
+  [ -e "$root/.claude/worktree-setup.sh" ] || return 0
+  gd=$(git -C "$root" rev-parse --absolute-git-dir)
+  cd=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)
+  [ "$gd" != "$cd" ] || return 0                      # the main checkout: nothing to set up
+  state=$(state_dir "$root")
+  [ -e "$state/setup-done" ] && return 0
+  # Package installs are heavy: same one-at-a-time, low-priority limiter as the checks.
+  (cd "$root" && AGENT_LOOP_MAIN_CHECKOUT="$(dirname "$cd")" \
+     bash "$(dirname "${BASH_SOURCE[0]}")/run-limited.sh" bash .claude/worktree-setup.sh) || return 1
+  touch "$state/setup-done"
+}

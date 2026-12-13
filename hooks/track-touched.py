@@ -98,7 +98,9 @@ def mark(d, sid):
     if gitdir:
         state = os.path.join(gitdir, "agent-loop")
         os.makedirs(state, exist_ok=True)
-        open(os.path.join(state, f"touched-{sid}"), "a").close()
+        t = os.path.join(state, f"touched-{sid}")
+        open(t, "a").close()
+        os.utime(t)  # mtime = last activity, for the start-up warning about busy checkouts
         registry = os.environ.get("AGENT_LOOP_STATE") or os.path.join(os.environ.get("TMPDIR") or "/tmp", "agent-loop-sessions")
         os.makedirs(registry, exist_ok=True)
         path = os.path.join(registry, sid)
