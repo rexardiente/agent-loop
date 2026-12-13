@@ -15,6 +15,7 @@ The team's high-trust coding loop, as one Claude Code plugin: **agent writes goo
 | `hooks/push-guard.py` | Blocks a direct `git push` to a protected branch (main, master, the default branch, `.claude/ship-base` and anything in `.claude/protected-branches`). Also catches pushes behind `bash -c`, `eval` and wrappers (`env`, `sudo`, `timeout`, `xargs`…), pushes whose target is only known at run time (`$VAR`, `$(...)`, `xargs`), and `gh api` writes that change branches without a push: ref updates to a protected branch, plus the merges endpoint, contents commits and merge/commit GraphQL mutations for **any** branch (agents have no reason to use them). Known gap: a push in a script file or alias, or a GraphQL mutation read from a file. Agents push feature branches and ship through `ship-pr`. |
 | `hooks/git-pre-push.py` | Optional git `pre-push` hook (`scripts/install-git-hook.sh`). Git runs it for every push however it was started (scripts, aliases, `xargs`, Python), so it covers what the command-text guard can't see. Acts only inside Claude Code (`CLAUDECODE=1`); your own terminal pushes are untouched. |
 | `hooks/session-baseline.sh`, `hooks/track-touched.py` | Session scoping for the gate. At session start, it records each opted-in repo's state. On each edit or Bash command, it records which repos the session touched. The gate then holds a session only to its own changes. |
+| `hooks/rebaseline.py` | **Reviews.** When a command moves a repo onto someone else's work (`git checkout`/`switch`, `gh pr checkout`, `git pull`, `git worktree add`), that becomes the session's new starting point. A reviewer isn't told to "fix the cause" of a teammate's failing PR. It only applies when the tree is clean, the new commit is on the remote, and none of the commits in the jump were made by you during this session, so the agent stays held to its own work. |
 | `hooks/pkill-guard.py` | Blocks the macOS `pkill` pattern-flag footgun. |
 
 ## Install (each person or machine, once)
@@ -58,6 +59,7 @@ Limits:
 - Two sessions in the **same checkout** still block each other. Use a worktree per session (see **Parallel sessions** below).
 - Writes the command text doesn't show aren't tracked: a script that edits another repo, or MCP tools. A command the tracker can't parse fails closed, marking every opted-in repo the session covers.
 - If one stop checks several changed repos, their checks run one after another.
+- A reviewer who **edits** a teammate's branch that already fails is held to the whole branch's checks. The gate can't tell which failure is whose.
 
 ## Parallel sessions: one worktree each
 
@@ -117,6 +119,7 @@ bash tests/push-guard.test.sh
 bash tests/git-pre-push.test.sh
 bash tests/track-touched.test.sh
 bash tests/worktree.test.sh
+bash tests/review.test.sh
 ```
 
 ## Measure trust, not volume
