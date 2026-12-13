@@ -1,0 +1,3 @@
+# Copy to <repo>/.claude/ship-base: the one branch routine agent PRs merge into.
+# Trunk-based: main. Git-flow: development (or develop).
+main

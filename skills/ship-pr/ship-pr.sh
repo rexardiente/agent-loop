@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Open a PR for the current branch, then merge it if routine or hand it to a human if risky.
 # Usage: ship-pr.sh [--title T] [--body-file F] [--base BRANCH] [--dry-run]
+# Base = --base, else .claude/ship-base, else the repo's default branch.
 # Risky = touches a path in .claude/risky-paths (or the defaults below), or is too big,
-#         or the repo has no .claude/verify.sh, or verify.sh fails.
+#         or the repo has no .claude/verify.sh, or verify.sh fails,
+#         or the base is not the declared ship-base, or the base is a protected branch.
 set -euo pipefail
 
 title= body_file= base= dry=0
@@ -19,8 +21,29 @@ done
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 branch=$(git rev-parse --abbrev-ref HEAD)
-[ -n "$base" ] || base=$(gh repo view --json defaultBranchRef -q .defaultBranchRef.name)
+lines() { [ -f "$1" ] && grep -vE '^[[:space:]]*(#|$)' "$1" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' || true; }
+
+# Which branch may agents merge into? Declared in .claude/ship-base (e.g. "development" in a
+# git-flow repo, "main" in a trunk-based one). .claude/** is always risky, so an agent can't
+# change it without a human.
+ship_base=$(lines .claude/ship-base | head -n 1)
+default=$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##' || true)
+[ -n "$default" ] || default=$(gh repo view --json defaultBranchRef -q .defaultBranchRef.name 2>/dev/null || true)
+[ -n "$base" ] || base=${ship_base:-$default}
+[ -n "$base" ] || { echo "ship-pr: can't tell the base branch; pass --base or add .claude/ship-base" >&2; exit 1; }
+
+# Protected branches never take an agent merge. Listed globs win; otherwise, when ship-base
+# differs from the default branch (git-flow), the default branch is the protected one.
+protected=()
+if [ -f .claude/protected-branches ]; then
+  while IFS= read -r p; do protected+=("$p"); done < <(lines .claude/protected-branches)
+elif [ -n "$ship_base" ] && [ -n "$default" ] && [ "$ship_base" != "$default" ]; then
+  protected=("$default")
+fi
+is_protected() { local p; for p in ${protected[@]+"${protected[@]}"}; do [[ $1 == $p ]] && return 0; done; return 1; }
+
 [ "$branch" != "$base" ] || { echo "ship-pr: on $base; create a branch first" >&2; exit 1; }
+! is_protected "$branch" || { echo "ship-pr: on protected branch $branch; create a branch first" >&2; exit 1; }
 [ -z "$(git status --porcelain)" ] || { echo "ship-pr: uncommitted changes; commit first" >&2; exit 1; }
 
 git fetch -q origin "$base"
@@ -30,14 +53,34 @@ files=$(git diff --name-only "$range")
 
 reasons=()
 
-# Always risky: the safeguards themselves, plus schema/infra defaults when the repo lists none.
-always=('.claude/**' '.github/**' 'CODEOWNERS' '**/CODEOWNERS')
+if [ -n "$ship_base" ] && [ "$base" != "$ship_base" ]; then
+  reasons+=("base $base is not the declared ship-base ($ship_base)")
+fi
+if is_protected "$base"; then
+  reasons+=("base $base is a protected branch")
+fi
+if [ -z "$ship_base" ] && git ls-remote --exit-code --heads origin develop development >/dev/null 2>&1; then
+  reasons+=("repo has a develop branch but no .claude/ship-base; declare which branch agents merge into")
+fi
+
+# Always risky: the safeguards themselves and secrets. The rest are defaults a repo's own
+# .claude/risky-paths replaces.
+always=('.claude/**' '.github/**' 'CODEOWNERS' '**/CODEOWNERS' '.env*' '**/.env*')
 if [ -f .claude/risky-paths ]; then
   patterns=("${always[@]}")
-  while IFS= read -r p; do patterns+=("$p"); done < <(grep -vE '^[[:space:]]*(#|$)' .claude/risky-paths || true)
+  while IFS= read -r p; do patterns+=("$p"); done < <(lines .claude/risky-paths)
 else
-  patterns=("${always[@]}" '**/migrations/**' '**/schema.prisma' '**/*.sql' 'infra/**'
-            'package.json' '**/package.json' '*lock*' '**/*lock*' 'Dockerfile' '**/Dockerfile' '**/docker-compose*')
+  patterns=("${always[@]}"
+            # schema and data
+            '**/migrations/**' '**/schema.prisma' '**/*.sql' '**/schema.rb'
+            # infra
+            'infra/**' '**/*.tf' 'Dockerfile' '**/Dockerfile' '**/docker-compose*'
+            # dependencies: manifests and lockfiles
+            '**/package.json' '**/package-lock.json' '**/yarn.lock' '**/pnpm-lock.yaml' '**/bun.lock*'
+            '**/*.lock' '**/go.mod' '**/go.sum' '**/Cargo.toml' '**/pyproject.toml' '**/requirements*.txt'
+            '**/Gemfile' '**/composer.json' '**/pom.xml' '**/build.gradle*'
+            # auth and access control
+            '**/auth/**' '**/*guard*' '**/security/**' '**/permissions/**')
 fi
 
 matches() { # bash [[ == ]] lets * cross "/"; also try "**/x" as plain "x" so root files match
@@ -73,6 +116,7 @@ if [ ${#reasons[@]} -eq 0 ]; then decision=routine; else decision=needs-human; f
 
 summary="### agent-loop
 - Decision: **$decision**
+- Base: $branch → $base
 - Checks (.claude/verify.sh): $verify
 - Size: $nfiles files, $nlines lines"
 for r in ${reasons[@]+"${reasons[@]}"}; do summary+="
@@ -111,8 +155,17 @@ if [ "$decision" = routine ] && [ "$ci_wait" -gt 0 ]; then
   fi
 fi
 
+# The repo may refuse the merge (method not allowed, required reviews, merge queue): hand it over.
 if [ "$decision" = routine ]; then
-  gh pr merge "$branch" --squash --delete-branch
+  method=${AGENT_LOOP_MERGE_METHOD:-squash}
+  case "$method" in squash|merge|rebase) ;; *) echo "ship-pr: AGENT_LOOP_MERGE_METHOD must be squash, merge or rebase" >&2; exit 64 ;; esac
+  if ! gh pr merge "$branch" "--$method" --delete-branch; then
+    decision=needs-human
+    gh pr comment "$branch" --body "agent-loop: the repo refused the $method merge, so a person needs to merge this." >/dev/null || true
+  fi
+fi
+
+if [ "$decision" = routine ]; then
   echo "ship-pr: merged $url"
 else
   gh label create needs-human --color D93F0B --description "agent-loop: a person must review" >/dev/null 2>&1 || true

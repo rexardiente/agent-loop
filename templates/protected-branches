@@ -1,0 +1,5 @@
+# Optional. Copy to <repo>/.claude/protected-branches. One branch or glob per line.
+# Agents never merge or push into these. When this file exists it replaces the automatic
+# protection of the default branch, so list the default branch here too.
+main
+release/*
