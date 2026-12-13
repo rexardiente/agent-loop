@@ -4,14 +4,23 @@
 Protected = main, master, the repo's default branch (origin/HEAD), .claude/ship-base and
 every glob in .claude/protected-branches. Exit 2 blocks the call and tells the agent why.
 
-Commands passed to `bash/sh/zsh/dash -c` and `eval` are checked too.
+Commands passed to `bash/sh/zsh/dash -c` and `eval` are checked too, and so are commands
+behind wrappers such as `env`, `command`, `nohup`, `time`, `sudo`, `timeout` or `xargs`.
+`gh api` writes that move a protected branch without a push are blocked as well: ref updates
+(git/refs/heads/<protected>), the merges endpoint, contents commits and the GraphQL
+mutations that merge, update refs or commit.
 shortcut: reads the command with shlex, so a push hidden in a script file or an alias gets
 through; on GitHub Free private repos nothing server-side stops it, so keep agents honest.
 """
-import fnmatch, json, os, shlex, subprocess, sys
+import fnmatch, json, os, re, shlex, subprocess, sys
 
 SEPARATORS = set("();<>|&")
 SHELLS = {"bash", "sh", "zsh", "dash"}
+WRAPPERS = {"env", "command", "builtin", "exec", "nohup", "time", "nice", "ionice", "sudo", "doas",
+            "stdbuf", "timeout", "xargs", "caffeinate", "chronic", "unbuffer"}
+GH_API_VALUE_OPTS = {"-X", "--method", "-H", "--header", "-f", "--raw-field", "-F", "--field",
+                     "--input", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "-p", "--preview"}
+GRAPHQL_WRITES = re.compile(r"\b(mergePullRequest|enablePullRequestAutoMerge|updateRefs?|createCommitOnBranch|mergeBranch)\b")
 PUSH_VALUE_OPTS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
 GIT_VALUE_OPTS = {"-c", "--git-dir", "--work-tree", "--namespace"}
 
@@ -98,11 +107,61 @@ def nested(seg):
     return None
 
 
+def unwrap(seg):
+    """Drop env assignments and wrapper commands (with their options) in front of the real one."""
+    while seg:
+        if "=" in seg[0] and not seg[0].startswith("-"):
+            seg = seg[1:]  # FOO=1 git push
+        elif os.path.basename(seg[0]) in WRAPPERS:
+            # Wrapper options vary (sudo -u x, timeout 60, xargs -I {}): jump to the next command
+            # this guard knows; anything else behind a wrapper is not ours to check.
+            rest = [k for k, a in enumerate(seg[1:], 1)
+                    if os.path.basename(a) in ({"git", "gh", "eval"} | SHELLS | WRAPPERS)]
+            seg = seg[rest[0]:] if rest else []
+        else:
+            return seg
+    return seg
+
+
+def gh_api_write(args, prot):
+    """Why a `gh api <args>` call moves a protected branch, else None."""
+    method, endpoint, has_body, k = None, None, False, 0
+    while k < len(args):
+        a = args[k]
+        flag = a.split("=", 1)[0]
+        if flag in GH_API_VALUE_OPTS:
+            val = a.split("=", 1)[1] if "=" in a else (args[k + 1] if k + 1 < len(args) else "")
+            if flag in ("-X", "--method"):
+                method = val.upper()
+            if flag in ("-f", "--raw-field", "-F", "--field", "--input"):
+                has_body = True
+            k += 1 if "=" in a else 2
+            continue
+        if not a.startswith("-") and endpoint is None:
+            endpoint = a.lstrip("/")
+        k += 1
+    if endpoint is None:
+        return None
+    if endpoint == "graphql":
+        m = GRAPHQL_WRITES.search(" ".join(args))
+        return f"runs the GraphQL mutation {m.group(1)}" if m else None
+    write = method in ("POST", "PUT", "PATCH", "DELETE") or (method is None and has_body)
+    if not write:
+        return None
+    m = re.search(r"/git/refs/heads/(.+)$", endpoint)
+    if m and any(fnmatch.fnmatchcase(m.group(1), p) for p in prot):
+        return f"moves protected branch '{m.group(1)}' through the GitHub API"
+    if re.search(r"/merges/?$", endpoint):
+        return "merges branches through the GitHub API"
+    if re.search(r"/contents/", endpoint):
+        return "commits files through the GitHub API"
+    return None
+
+
 def check(cmd, cwd):
     d = cwd
     for seg in segments(cmd):
-        while seg and "=" in seg[0] and not seg[0].startswith("-"):
-            seg = seg[1:]  # env assignments: FOO=1 git push
+        seg = unwrap(seg)
         if not seg:
             continue
         if seg[0] == "cd" and len(seg) > 1:
@@ -111,6 +170,11 @@ def check(cmd, cwd):
         inner = nested(seg)
         if inner is not None:
             reason = check(inner, d)
+            if reason:
+                return reason
+            continue
+        if os.path.basename(seg[0]) == "gh" and len(seg) > 1 and seg[1] == "api":
+            reason = gh_api_write(seg[2:], protected(d))
             if reason:
                 return reason
             continue

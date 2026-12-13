@@ -130,7 +130,14 @@ echo "$summary"
 [ "$dry" = 1 ] && exit 0
 
 body=$( { [ -n "$body_file" ] && cat "$body_file"; echo; echo "$summary"; } )
-git push -q -u --force-with-lease origin "$branch"  # branch may have been rebased since the last ship
+# The branch may have been rebased since the last ship, so a force is allowed, but only over
+# commits this clone has already taken in: --force-if-includes stops a plain `git fetch` from
+# arming the lease and silently wiping fix-ups someone pushed to the PR branch.
+if ! git push -q -u --force-with-lease --force-if-includes origin "$branch"; then
+  echo "ship-pr: origin/$branch has commits this branch doesn't include (someone pushed fix-ups?)." >&2
+  echo "ship-pr: rebase onto origin/$branch keeping their commits, then ship again." >&2
+  exit 1
+fi
 if gh pr view "$branch" >/dev/null 2>&1; then
   gh pr edit "$branch" --body "$body" >/dev/null
 else

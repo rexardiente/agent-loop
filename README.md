@@ -12,7 +12,7 @@ The team's high-trust coding loop, as one Claude Code plugin: **agent writes goo
 | `skills/ship-pr/` | The only way the agent ships. It opens the PR and **merges routine changes**. If the repo has its own CI, it **waits for CI to pass** before merging (failed or stuck CI → `needs-human`). Risky ones (schema, infra, `.claude/`, `.github/`, large diffs, missing or failing checks) get a `needs-human` label and wait for you. A hook blocks direct `gh pr merge`. |
 | `hooks/run-limited.sh` | **Machine safety.** Every check run goes through it: only one run per machine at a time (parallel sessions queue), low CPU priority, worker and heap caps (`AGENT_LOOP_CPUS` = half the cores, `AGENT_LOOP_HEAP_MB` = a quarter of RAM, max 4 GB) for `verify.sh` to use. On Linux with systemd it adds hard caps of 50% CPU and 50% RAM. macOS has no per-process RAM cap, so there the worker and heap caps are what hold. |
 | `agents/scout.md` | Cheap Haiku explorer for finding code. |
-| `hooks/push-guard.py` | Blocks a direct `git push` to a protected branch (main, master, the default branch, `.claude/ship-base` and anything in `.claude/protected-branches`). Agents push feature branches and ship through `ship-pr`. |
+| `hooks/push-guard.py` | Blocks a direct `git push` to a protected branch (main, master, the default branch, `.claude/ship-base` and anything in `.claude/protected-branches`). Also catches pushes behind `bash -c`, `eval` and wrappers (`env`, `sudo`, `timeout`, `xargs`…), and `gh api` writes that move a protected branch without a push (ref updates, merges, contents commits, merge/commit GraphQL mutations). Agents push feature branches and ship through `ship-pr`. |
 | `hooks/pkill-guard.py` | Blocks the macOS `pkill` pattern-flag footgun. |
 
 ## Install (each person or machine, once)
@@ -31,6 +31,8 @@ To try it from a local checkout, run `/plugin marketplace add ~/Development/agen
 3. Add `templates/CLAUDE.md` to the repo's CLAUDE.md.
 4. Copy `templates/ship-base` to `<repo>/.claude/ship-base` and set the branch agents may merge into. See **Branching models** below.
 5. Optional: copy `templates/risky-paths` to `<repo>/.claude/risky-paths` and edit it. Add `.claude/reviewers` (one GitHub login per line) to request reviews on risky PRs.
+
+Requires git 2.30+ (`ship-pr` re-ships with `--force-with-lease --force-if-includes`, so it can't wipe fix-up commits someone pushed to the PR branch).
 
 ## Branching models
 
