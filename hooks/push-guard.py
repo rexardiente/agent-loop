@@ -9,8 +9,8 @@ behind wrappers such as `env`, `command`, `nohup`, `time`, `sudo`, `timeout` or 
 `gh api` writes that move a protected branch without a push are blocked as well: ref updates
 (git/refs/heads/<protected>), the merges endpoint, contents commits and the GraphQL
 mutations that merge, update refs or commit.
-shortcut: reads the command with shlex, so a push hidden in a script file or an alias gets
-through; on GitHub Free private repos nothing server-side stops it, so keep agents honest.
+shortcut: reads the command with shlex, so a push hidden in a script file or an alias, or a
+GraphQL mutation read from a file (`-F query=@m.graphql`, `--input`), gets through; on GitHub Free private repos nothing server-side stops it, so keep agents honest.
 """
 import fnmatch, json, os, re, shlex, subprocess, sys
 
@@ -22,6 +22,7 @@ GH_API_VALUE_OPTS = {"-X", "--method", "-H", "--header", "-f", "--raw-field", "-
                      "--input", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "-p", "--preview"}
 GRAPHQL_WRITES = re.compile(r"\b(mergePullRequest|enablePullRequestAutoMerge|updateRefs?|createCommitOnBranch|mergeBranch)\b")
 PUSH_VALUE_OPTS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
+DYNAMIC = "dynamic"
 GIT_VALUE_OPTS = {"-c", "--git-dir", "--work-tree", "--namespace"}
 
 
@@ -51,7 +52,8 @@ def protected(d):
 
 
 def push_targets(args, d):
-    """Branch names a `git push <args>` would update; None means 'every branch'."""
+    """Branch names a `git push <args>` would update; None means 'every branch',
+    DYNAMIC means a target is only known at run time ($VAR, $(...), backticks)."""
     pos, k = [], 0
     while k < len(args):
         a = args[k]
@@ -71,6 +73,8 @@ def push_targets(args, d):
     for r in refspecs:
         r = r.lstrip("+")
         dst = r.split(":", 1)[1] if ":" in r else r
+        if "$" in dst or "`" in dst:
+            return DYNAMIC
         if dst in ("", "HEAD"):
             dst = current
         if dst.startswith("refs/heads/"):
@@ -108,19 +112,22 @@ def nested(seg):
 
 
 def unwrap(seg):
-    """Drop env assignments and wrapper commands (with their options) in front of the real one."""
+    """Drop env assignments and wrapper commands (with their options) in front of the real one.
+    Returns (command, fed): fed is True when xargs appends arguments the guard never sees."""
+    fed = False
     while seg:
         if "=" in seg[0] and not seg[0].startswith("-"):
             seg = seg[1:]  # FOO=1 git push
         elif os.path.basename(seg[0]) in WRAPPERS:
+            fed = fed or os.path.basename(seg[0]) == "xargs"
             # Wrapper options vary (sudo -u x, timeout 60, xargs -I {}): jump to the next command
             # this guard knows; anything else behind a wrapper is not ours to check.
             rest = [k for k, a in enumerate(seg[1:], 1)
                     if os.path.basename(a) in ({"git", "gh", "eval"} | SHELLS | WRAPPERS)]
             seg = seg[rest[0]:] if rest else []
         else:
-            return seg
-    return seg
+            return seg, fed
+    return seg, fed
 
 
 def gh_api_write(args, prot):
@@ -128,6 +135,10 @@ def gh_api_write(args, prot):
     method, endpoint, has_body, k = None, None, False, 0
     while k < len(args):
         a = args[k]
+        if a.startswith("-X") and len(a) > 2:  # -XDELETE: gh accepts the value stuck to the flag
+            method = a[2:].upper()
+            k += 1
+            continue
         flag = a.split("=", 1)[0]
         if flag in GH_API_VALUE_OPTS:
             val = a.split("=", 1)[1] if "=" in a else (args[k + 1] if k + 1 < len(args) else "")
@@ -161,7 +172,7 @@ def gh_api_write(args, prot):
 def check(cmd, cwd):
     d = cwd
     for seg in segments(cmd):
-        seg = unwrap(seg)
+        seg, fed = unwrap(seg)
         if not seg:
             continue
         if seg[0] == "cd" and len(seg) > 1:
@@ -194,6 +205,8 @@ def check(cmd, cwd):
         targets = push_targets(seg[j + 1:], gd)
         if targets is None:
             return "pushes every branch (--all/--mirror)"
+        if targets == DYNAMIC or fed:
+            return "pushes to a branch only known at run time ($VAR, $(...) or xargs); name the branch"
         prot = protected(gd)
         for t in targets:
             if any(fnmatch.fnmatchcase(t, p) for p in prot):
