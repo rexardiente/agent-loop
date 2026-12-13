@@ -52,4 +52,14 @@ check "in-repo: nothing written"   "$(ls -A .husky | wc -l | tr -d ' ')" 0
 printf '#!/bin/sh\nexec python3 "%s/hooks/git-pre-push.py" "$@"\n' "$here" > .husky/pre-push; chmod +x .husky/pre-push
 check "plugin-path hook blocks agent" "$(agent git push origin feat:main)" 1
 git config --unset core.hooksPath
+# --workspace: installs in opted-in repos only, cloned or symlinked
+ws=$(mktemp -d); ext=$(mktemp -d); trap 'rm -rf "$t" "$ws" "$ext"' EXIT
+for r in "$ws/opted" "$ws/plain" "$ext/linked"; do git init -q "$r"; done
+for r in "$ws/opted" "$ext/linked"; do mkdir "$r/.claude"; printf '#!/bin/sh\n' > "$r/.claude/verify.sh"; chmod +x "$r/.claude/verify.sh"; done
+ln -s "$ext/linked" "$ws/linked"; mkdir "$ws/notes"
+out=$(bash "$install" --workspace "$ws" 2>&1); check "workspace install exits 0" "$?" 0
+check "workspace: opted repo hooked"    "$(grep -c 'agent-loop pre-push' "$ws/opted/.git/hooks/pre-push")" 1
+check "workspace: symlinked repo hooked" "$(grep -c 'agent-loop pre-push' "$ext/linked/.git/hooks/pre-push")" 1
+check "workspace: plain repo untouched" "$([ -e "$ws/plain/.git/hooks/pre-push" ] && echo yes || echo no)" no
+check "workspace: says it skipped"      "$(printf '%s' "$out" | grep -c 'skip plain')" 1
 exit $fail

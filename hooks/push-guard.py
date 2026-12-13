@@ -41,6 +41,23 @@ def git(d, *args):
         return ""
 
 
+def opted(d):
+    """Is d inside a repo that opted in to agent-loop (has an executable .claude/verify.sh)?"""
+    top = git(d, "rev-parse", "--show-toplevel")
+    return bool(top) and os.access(os.path.join(top, ".claude", "verify.sh"), os.X_OK)
+
+
+def workspace_opted(d):
+    """d is an opted-in repo, or a workspace folder with one (cloned or symlinked) one level down."""
+    if git(d, "rev-parse", "--show-toplevel"):
+        return opted(d)
+    try:
+        subs = [os.path.join(d, n) for n in os.listdir(d)]
+    except OSError:
+        return False
+    return any(os.path.isdir(p) and opted(p) for p in subs)
+
+
 def protected(d):
     names = {"main", "master"}
     top = git(d, "rev-parse", "--show-toplevel")
@@ -169,6 +186,8 @@ def gh_api_write(args, prot):
     m = re.search(r"/git/refs/heads/(.+)$", endpoint)
     if m and any(fnmatch.fnmatchcase(m.group(1), p) for p in prot):
         return f"moves protected branch '{m.group(1)}' through the GitHub API"
+    if re.search(r"/pulls/\d+/merge/?$", endpoint):
+        return "merges a pull request through the GitHub API"
     if re.search(r"/merges/?$", endpoint):
         return "merges branches through the GitHub API"
     if re.search(r"/contents/", endpoint):
@@ -177,10 +196,13 @@ def gh_api_write(args, prot):
 
 
 def check(cmd, cwd):
-    if HOOK_TAMPER.search(cmd):
-        return "changes CLAUDECODE, which the git pre-push hook relies on"
-    if HOOKS_OFF.search(cmd):
-        return "touches the git pre-push hook or core.hooksPath; ask a person to change it"
+    # Hook tampering is judged on the whole command, where agent-loop is in use (this repo, or a
+    # workspace holding an opted-in repo). Pushes and merges below are judged per target repo.
+    if workspace_opted(cwd):
+        if HOOK_TAMPER.search(cmd):
+            return "changes CLAUDECODE, which the git pre-push hook relies on"
+        if HOOKS_OFF.search(cmd):
+            return "touches the git pre-push hook or core.hooksPath; ask a person to change it"
     d = cwd
     for seg in segments(cmd):
         seg, fed = unwrap(seg)
@@ -195,7 +217,13 @@ def check(cmd, cwd):
             if reason:
                 return reason
             continue
+        if os.path.basename(seg[0]) == "gh" and seg[1:3] == ["pr", "merge"]:
+            if opted(d):
+                return "merges a pull request directly; ship with the ship-pr skill, which merges routine changes and hands risky ones to a human"
+            continue
         if os.path.basename(seg[0]) == "gh" and len(seg) > 1 and seg[1] == "api":
+            if not opted(d):
+                continue
             reason = gh_api_write(seg[2:], protected(d))
             if reason:
                 return reason
@@ -213,7 +241,7 @@ def check(cmd, cwd):
                 j += 2
             else:
                 j += 1
-        if j >= len(seg) or seg[j] != "push":
+        if j >= len(seg) or seg[j] != "push" or not opted(gd):
             continue
         if "--no-verify" in seg[j + 1:]:
             return "skips git hooks (--no-verify)"

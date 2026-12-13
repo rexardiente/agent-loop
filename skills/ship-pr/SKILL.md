@@ -6,7 +6,7 @@ description: Ship finished, committed work as a pull request. Use when a coding 
 
 Use this only after the `definition-of-done` skill is satisfied.
 
-1. Work on a feature branch, not the base or a protected branch. Commit everything; the script refuses a dirty tree.
+1. Run it from inside the repo you changed (`cd <repo>` first in a multi-repo workspace), once per repo. Work on a feature branch, not the base or a protected branch. Commit everything; the script refuses a dirty tree.
 2. Write a short PR description to a temp file: what changed, why, and how you verified it.
 3. Run:
    ```

@@ -1,10 +1,25 @@
 #!/usr/bin/env bash
 # Install (or remove) agent-loop's git pre-push hook in a repo.
 # Usage: install-git-hook.sh [--uninstall] [repo-dir]
+#        install-git-hook.sh --workspace <dir>   (every opted-in repo one level down)
 # Uses git's real hooks dir (honours core.hooksPath and worktrees). An existing pre-push hook
 # is kept as pre-push.local and still runs after ours. Safe to run again.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
+if [ "${1:-}" = "--workspace" ]; then
+  # Every opted-in repo one level down in a workspace folder, cloned there or symlinked in.
+  # shortcut: install only; uninstall each repo by hand.
+  ws=${2:?usage: install-git-hook.sh --workspace <dir>}; rc=0
+  for d in "$ws"/*/; do
+    top=$(git -C "$d" rev-parse --show-toplevel 2>/dev/null) || continue
+    [ "$top" = "$(cd "$d" && pwd -P)" ] || continue
+    name=$(basename "${d%/}")
+    if [ ! -x "$d/.claude/verify.sh" ]; then echo "install-git-hook: skip $name (no .claude/verify.sh)"; continue; fi
+    echo "install-git-hook: $name"
+    bash "$0" "$d" || rc=1
+  done
+  exit $rc
+fi
 uninstall=0
 [ "${1:-}" = "--uninstall" ] && { uninstall=1; shift; }
 cd "${1:-.}"

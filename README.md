@@ -36,6 +36,22 @@ To try it from a local checkout, run `/plugin marketplace add ~/Development/agen
 
 Requires git 2.31+ (`install-git-hook.sh` uses `--path-format`; `ship-pr` re-ships with `--force-with-lease --force-if-includes`, so it can't wipe fix-up commits someone pushed to the PR branch).
 
+## Multi-repo workspaces
+
+A workspace is a folder holding several repos, cloned there or symlinked in, that is not itself a repo. Open Claude Code at the workspace root and the plugin covers every repo in it. **Each repo opts in on its own**: only repos with an executable `.claude/verify.sh` get the gate, the guards and auto-merge. Others are left alone.
+
+1. Enable the plugin once at the workspace root: merge `templates/settings.json` into `<workspace>/.claude/settings.json`.
+2. Opt a repo in: add `.claude/verify.sh` (and optionally `risky-paths`, `ship-base`) to that repo, as in "Turn it on in a repo" above.
+3. Install the git hook in every opted-in repo: `bash <plugin>/scripts/install-git-hook.sh --workspace <workspace>`.
+4. Add `templates/workspace-CLAUDE.md` to the workspace's `CLAUDE.md`.
+
+What changes in a workspace session:
+- **Check gate:** on stop, it runs `verify.sh` in every opted-in repo one level down that changed since its last pass, and reports failures by repo name (the symlink name for linked repos).
+- **Guards:** a push or merge is judged by its target repo (`cd <repo> && …`, `git -C <repo> …`). Non-opted repos aren't blocked. Hook-tampering commands are blocked anywhere in a workspace that holds an opted-in repo.
+- **`ship-pr`:** run it from inside the repo you changed, once per repo.
+
+Limits: only repos one level down count, and a repo nested deeper isn't seen. A session opened inside one repo works as before.
+
 ## Branching models
 
 `ship-pr` only auto-merges into the branch named in `.claude/ship-base`. Everything else gets a PR with the `needs-human` label.

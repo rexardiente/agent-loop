@@ -4,7 +4,6 @@
 set -u
 here="$(cd "$(dirname "$0")/.." && pwd)"
 ship="$here/skills/ship-pr/ship-pr.sh"
-guard="$here/hooks/merge-guard.sh"
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 git init -q --bare "$t/origin.git"
 git clone -q "$t/origin.git" "$t/w" 2>/dev/null; cd "$t/w"
@@ -68,8 +67,4 @@ git checkout -q main
 out=$(bash "$ship" --base main --dry-run 2>&1); check "refuses default branch" "$?" 1
 git checkout -q feat; echo dirty >> src/a.js
 out=$(bash "$ship" --base main --dry-run 2>&1); check "refuses dirty tree" "$?" 1
-g() { printf '{"tool_input":{"command":"%s"}}' "$1" | bash "$guard" 2>/dev/null; echo $?; }
-check "guard blocks gh pr merge"    "$(g 'gh pr merge 12 --squash')" 2
-check "guard blocks api merge"      "$(g 'gh api -X PUT repos/o/r/pulls/12/merge')" 2
-check "guard allows ship-pr"        "$(g 'bash ship-pr.sh --title x')" 0
 exit $fail
