@@ -62,6 +62,13 @@ block 'gh api -X PUT repos/o/r/contents/README.md -f message=x -f content=eA=='
 block "gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:\"x\"}) { clientMutationId } }'"
 block 'env gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc'
 allow 'gh api -X PATCH repos/o/r/git/refs/heads/feat -f sha=abc'
+block 'gh api -XDELETE repos/o/r/git/refs/heads/main'
+allow 'gh api -XGET repos/o/r/git/refs/heads/main'
+# targets only known at run time
+block 'B=main; git push origin $B'
+block 'git push origin "$(echo main)"'
+block 'git push origin HEAD:`echo main`'
+block 'echo main | xargs git push origin'
 allow 'gh api repos/o/r/git/refs/heads/main'
 allow 'gh api repos/o/r/contents/README.md'
 allow 'gh api repos/o/r/pulls --jq ".[].number"'

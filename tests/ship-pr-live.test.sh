@@ -57,6 +57,15 @@ git rebase -q origin/feat >/dev/null 2>&1 || { git checkout -q --theirs src/a.js
 AGENT_LOOP_CI_WAIT=0 bash "$ship" --base main >/dev/null 2>&1
 check "reship after rebase: pushed"      "$(git ls-remote "$t/origin.git" refs/heads/feat | cut -f1)" "$(git rev-parse HEAD)"
 check "reship after rebase: keeps fix-up" "$(git merge-base --is-ancestor "$human" HEAD && echo yes)" yes
+# re-ship after main moved and the branch was rebased onto it (the PR #16 case)
+rm -rf "$FAKE"; mkdir -p "$FAKE"; echo '{}' > "$FAKE/checks"
+git checkout -q main; git branch -qD feat 2>/dev/null; git push -q origin --delete feat 2>/dev/null
+git checkout -q -b feat; echo r >> src/a.js; git commit -qam rebase-case
+AGENT_LOOP_CI_WAIT=0 bash "$ship" --base main >/dev/null 2>&1
+( cd "$t/human" && git checkout -q main && git pull -q && echo m > src/m.js && git add -A && git commit -qm main-moves && git push -q origin main )
+git fetch -q origin; git rebase -q origin/main
+AGENT_LOOP_CI_WAIT=0 bash "$ship" --base main >/dev/null 2>&1; check "reship after main moved: exits 0" "$?" 0
+check "reship after main moved: pushed" "$(git ls-remote "$t/origin.git" refs/heads/feat | cut -f1)" "$(git rev-parse HEAD)"
 # a bad merge method is refused before anything is pushed or opened
 rm -rf "$FAKE"; mkdir -p "$FAKE"; echo '{"pass":1}' > "$FAKE/checks"
 git checkout -q main; git branch -qD feat 2>/dev/null; git push -q origin --delete feat 2>/dev/null; git checkout -q -b feat; echo z >> src/a.js; git commit -qam z
