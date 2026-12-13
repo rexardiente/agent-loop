@@ -14,6 +14,7 @@ The team's high-trust coding loop, as one Claude Code plugin: **agent writes goo
 | `agents/scout.md` | Cheap Haiku explorer for finding code. |
 | `hooks/push-guard.py` | Blocks a direct `git push` to a protected branch (main, master, the default branch, `.claude/ship-base` and anything in `.claude/protected-branches`). Also catches pushes behind `bash -c`, `eval` and wrappers (`env`, `sudo`, `timeout`, `xargs`…), pushes whose target is only known at run time (`$VAR`, `$(...)`, `xargs`), and `gh api` writes that change branches without a push: ref updates to a protected branch, plus the merges endpoint, contents commits and merge/commit GraphQL mutations for **any** branch (agents have no reason to use them). Known gap: a push in a script file or alias, or a GraphQL mutation read from a file. Agents push feature branches and ship through `ship-pr`. |
 | `hooks/git-pre-push.py` | Optional git `pre-push` hook (`scripts/install-git-hook.sh`). Git runs it for every push however it was started (scripts, aliases, `xargs`, Python), so it covers what the command-text guard can't see. Acts only inside Claude Code (`CLAUDECODE=1`); your own terminal pushes are untouched. |
+| `hooks/session-baseline.sh`, `hooks/track-touched.py` | Session scoping for the gate. At session start, it records each opted-in repo's state. On each edit or Bash command, it records which repos the session touched. The gate then holds a session only to its own changes. |
 | `hooks/pkill-guard.py` | Blocks the macOS `pkill` pattern-flag footgun. |
 
 ## Install (each person or machine, once)
@@ -46,7 +47,7 @@ A workspace is a folder holding several repos, cloned there or symlinked in. The
 4. Add `templates/workspace-CLAUDE.md` to the workspace's `CLAUDE.md`.
 
 What happens in a workspace session:
-- **Check gate:** on stop, it runs `verify.sh` in every opted-in repo (the root's own repo plus each independent repo one level down) that changed since its last pass **and since this session started**. Work that was already sitting in a repo when the session opened isn't held against the agent. Failures are reported by repo name (the link name for symlinked repos).
+- **Check gate:** on stop, it runs `verify.sh` in every opted-in repo (the root's own repo plus each independent repo one level down) that **this session touched** and that changed since its last pass and since this session started. Work already sitting in a repo when the session opened, and changes another session makes in the same workspace, aren't held against this one. A repo counts as touched once the session edits a file in it (Edit/Write) or runs a command that may write there (its folder, `cd`, `git -C`, or a path argument). Read-only commands like `git status`, `ls` and `grep` don't count. If the session has no start snapshot (the plugin was enabled mid-session), every changed repo is checked. Failures are reported by repo name (the link name for symlinked repos).
 - **Guards:** a push is judged by its target repo (`cd <repo> && …`, `git -C <repo> …`). A `gh` command is judged by the repo it names (`-R`, `GH_REPO`, a PR URL, `repos/OWNER/NAME/` in an API path), matched against the origin remotes of the workspace's opted-in repos. A name only known at run time (`-R $REPO`) is blocked. A `gh` command that names no repo is judged by the folder it runs in. Repos that haven't opted in aren't blocked.
 - **Opt-in can't be switched off by the agent:** a repo counts as opted in while `.claude/verify.sh` exists in any mode, or while it's on the remote default branch. Deleting it or `chmod -x` doesn't lift the guards.
 - **Hook tampering** (`core.hooksPath`, `.git/hooks/pre-push`, `CLAUDECODE`) is blocked anywhere in a session whose workspace holds an opted-in repo.
@@ -93,6 +94,7 @@ bash tests/run-limited.test.sh
 bash tests/ship-pr-live.test.sh   # full ship path with a fake gh
 bash tests/push-guard.test.sh
 bash tests/git-pre-push.test.sh
+bash tests/track-touched.test.sh
 ```
 
 ## Measure trust, not volume
