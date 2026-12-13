@@ -30,10 +30,14 @@ while IFS= read -r root; do
   # Once per session: SessionStart also fires on resume and after compaction, and a later
   # write would bless whatever the agent had broken by then.
   [ -e "$state/baseline-$sid" ] || fingerprint "$root" > "$state/baseline-$sid"
+  # The commit the session started on, for rebaseline.py to notice when the repo moves.
+  [ -e "$state/head-$sid" ] || git -C "$root" rev-parse -q --verify HEAD > "$state/head-$sid" 2>/dev/null || true
   # keep the folder small: drop session files older than 14 days
-  find "$state" \( -name 'baseline-*' -o -name 'touched-*' -o -name 'fails-*' \) -mtime +14 -delete 2>/dev/null
+  find "$state" \( -name 'baseline-*' -o -name 'touched-*' -o -name 'fails-*' -o -name 'head-*' \) -mtime +14 -delete 2>/dev/null
 done < <(list_repos "$base")
 registry="${AGENT_LOOP_STATE:-${TMPDIR:-/tmp}/agent-loop-sessions}"
+mkdir -p "$registry"
+[ -e "$registry/$sid.start" ] || date +%s > "$registry/$sid.start"   # session start, for rebaseline.py
 [ -d "$registry" ] && find "$registry" -type f -mtime +14 -delete 2>/dev/null
 if [ -n "$warn" ]; then
   python3 -c 'import json,sys; m=sys.argv[1]; print(json.dumps({"systemMessage": m, "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": m + " Tell the user this before starting work."}}))' "$warn"
