@@ -42,20 +42,92 @@ def git(d, *args):
 
 
 def opted(d):
-    """Is d inside a repo that opted in to agent-loop (has an executable .claude/verify.sh)?"""
+    """Is d inside a repo that opted in to agent-loop? Opted in = .claude/verify.sh exists (any
+    mode) or is on the remote default branch, so deleting it or chmod -x doesn't switch rules off."""
     top = git(d, "rev-parse", "--show-toplevel")
-    return bool(top) and os.access(os.path.join(top, ".claude", "verify.sh"), os.X_OK)
+    if not top:
+        return False
+    if os.path.exists(os.path.join(top, ".claude", "verify.sh")):
+        return True
+    return subprocess.run(["git", "-C", top, "cat-file", "-e", "origin/HEAD:.claude/verify.sh"],
+                          capture_output=True).returncode == 0
+
+
+def repos_under(base):
+    """The repo base is in, plus independent repos one level down (cloned or symlinked); a
+    workspace root may itself be a repo. Same rule as hooks/repos.sh."""
+    out, own = [], git(base, "rev-parse", "--show-toplevel")
+    if own:
+        out.append(own)
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        names = []
+    for n in names:
+        p = os.path.join(base, n)
+        if not os.path.isdir(p):
+            continue
+        sub = git(p, "rev-parse", "--show-toplevel")
+        if sub and sub != own and sub == os.path.realpath(p):
+            out.append(p)
+    return out
 
 
 def workspace_opted(d):
-    """d is an opted-in repo, or a workspace folder with one (cloned or symlinked) one level down."""
-    if git(d, "rev-parse", "--show-toplevel"):
-        return opted(d)
-    try:
-        subs = [os.path.join(d, n) for n in os.listdir(d)]
-    except OSError:
-        return False
-    return any(os.path.isdir(p) and opted(p) for p in subs)
+    """agent-loop is in use at d: d's repo or a repo one level down opted in."""
+    return any(opted(r) for r in repos_under(d))
+
+
+def slug(path):
+    """owner/name of a repo's origin remote, lowercased, or None."""
+    m = re.search(r"[:/]([^/:]+/[^/]+?)(?:\.git)?/?$", git(path, "remote", "get-url", "origin"))
+    return m.group(1).lower() if m else None
+
+
+def opted_by_slug(*bases):
+    """owner/name -> local path, for every opted-in repo visible from these folders."""
+    found = {}
+    for b in bases:
+        for r in repos_under(b):
+            if opted(r):
+                s_ = slug(r)
+                if s_:
+                    found.setdefault(s_, r)
+    return found
+
+
+def named_repo(seg, env):
+    """The repo a gh command names (-R/--repo, GH_REPO, a PR URL, repos/OWNER/NAME/ in an API
+    path) as owner/name, the string itself if it is only known at run time, or None."""
+    named = env.get("GH_REPO")
+    for k, a in enumerate(seg):
+        if a in ("-R", "--repo") and k + 1 < len(seg):
+            named = seg[k + 1]
+        elif a.startswith("--repo="):
+            named = a.split("=", 1)[1]
+        elif a.startswith("-R") and len(a) > 2:
+            named = a[2:]
+        else:
+            m = re.search(r"github\.com/([^/\s]+/[^/\s]+)/pull/", a) or re.match(r"/?repos/([^/\s]+/[^/\s]+)/", a)
+            if m:
+                named = m.group(1)
+    if named is None:
+        return None
+    if "$" in named or "`" in named:
+        return named
+    return "/".join(named.rstrip("/").split("/")[-2:]).lower()  # drop an optional HOST/
+
+
+def gh_target(seg, env, d, root):
+    """(applies, path): does a gh command fall under agent-loop, and which local repo decides
+    the protected branches."""
+    named = named_repo(seg, env)
+    if named is None:
+        return opted(d), d
+    if "$" in named or "`" in named:
+        return workspace_opted(root) or workspace_opted(d), d  # can't tell which repo: be strict
+    path = opted_by_slug(root, d).get(named)
+    return (path is not None), (path or d)
 
 
 def protected(d):
@@ -137,10 +209,13 @@ def nested(seg):
 
 def unwrap(seg):
     """Drop env assignments and wrapper commands (with their options) in front of the real one.
-    Returns (command, fed): fed is True when xargs appends arguments the guard never sees."""
-    fed = False
+    Returns (command, fed, env): fed is True when xargs appends arguments the guard never sees;
+    env holds assignments in front of the command (GH_REPO=...)."""
+    fed, env = False, {}
     while seg:
         if "=" in seg[0] and not seg[0].startswith("-"):
+            k_, v_ = seg[0].split("=", 1)
+            env[k_] = v_
             seg = seg[1:]  # FOO=1 git push
         elif os.path.basename(seg[0]) in WRAPPERS:
             fed = fed or os.path.basename(seg[0]) == "xargs"
@@ -150,8 +225,8 @@ def unwrap(seg):
                     if os.path.basename(a) in ({"git", "gh", "eval"} | SHELLS | WRAPPERS)]
             seg = seg[rest[0]:] if rest else []
         else:
-            return seg, fed
-    return seg, fed
+            return seg, fed, env
+    return seg, fed, env
 
 
 def gh_api_write(args, prot):
@@ -195,17 +270,32 @@ def gh_api_write(args, prot):
     return None
 
 
-def check(cmd, cwd):
+def gh_positionals(seg):
+    """gh's subcommand words, skipping flags and their values (-R x)."""
+    out, k = [], 1
+    while k < len(seg):
+        a = seg[k]
+        if a in ("-R", "--repo"):
+            k += 2
+            continue
+        if not a.startswith("-"):
+            out.append(a)
+        k += 1
+    return out
+
+
+def check(cmd, cwd, root=None):
     # Hook tampering is judged on the whole command, where agent-loop is in use (this repo, or a
     # workspace holding an opted-in repo). Pushes and merges below are judged per target repo.
-    if workspace_opted(cwd):
-        if HOOK_TAMPER.search(cmd):
-            return "changes CLAUDECODE, which the git pre-push hook relies on"
-        if HOOKS_OFF.search(cmd):
-            return "touches the git pre-push hook or core.hooksPath; ask a person to change it"
+    root = root or os.environ.get("CLAUDE_PROJECT_DIR") or cwd  # the session's folder
+    # Pattern first: the workspace scan costs git calls per repo, so only pay it when needed.
+    tamper = ("changes CLAUDECODE, which the git pre-push hook relies on" if HOOK_TAMPER.search(cmd) else
+              "touches the git pre-push hook or core.hooksPath; ask a person to change it" if HOOKS_OFF.search(cmd) else None)
+    if tamper and (workspace_opted(root) or workspace_opted(cwd)):
+        return tamper
     d = cwd
     for seg in segments(cmd):
-        seg, fed = unwrap(seg)
+        seg, fed, env = unwrap(seg)
         if not seg:
             continue
         if seg[0] == "cd" and len(seg) > 1:
@@ -213,18 +303,19 @@ def check(cmd, cwd):
             continue
         inner = nested(seg)
         if inner is not None:
-            reason = check(inner, d)
+            reason = check(inner, d, root)
             if reason:
                 return reason
             continue
-        if os.path.basename(seg[0]) == "gh" and seg[1:3] == ["pr", "merge"]:
-            if opted(d):
+        if os.path.basename(seg[0]) == "gh" and gh_positionals(seg)[:2] == ["pr", "merge"]:
+            if gh_target(seg, env, d, root)[0]:
                 return "merges a pull request directly; ship with the ship-pr skill, which merges routine changes and hands risky ones to a human"
             continue
-        if os.path.basename(seg[0]) == "gh" and len(seg) > 1 and seg[1] == "api":
-            if not opted(d):
+        if os.path.basename(seg[0]) == "gh" and gh_positionals(seg)[:1] == ["api"]:
+            applies, path = gh_target(seg, env, d, root)
+            if not applies:
                 continue
-            reason = gh_api_write(seg[2:], protected(d))
+            reason = gh_api_write(seg[seg.index("api") + 1:], protected(path))
             if reason:
                 return reason
             continue

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Stop hook: the agent may not finish while a repo's own checks fail.
 # Opt-in per repo: runs <repo>/.claude/verify.sh when it exists and is executable.
-# Session in a repo: checks that repo. Session in a workspace (a folder of repos, not itself a
-# repo): checks every repo one level down, cloned there or symlinked in, that opted in and
-# changed since its last pass.
+# Covers the session's repo plus every independent repo one level down (cloned or symlinked;
+# a workspace root may itself be a repo), checking each that opted in and changed since its
+# last pass and since the session started (session-baseline.sh).
 # Exit 2 = block the stop; stderr goes back to the agent so it fixes the failure itself.
 set -u
 input=$(cat)
@@ -16,32 +16,20 @@ base=${base:-$(pwd)}
 limit="$(cd "$(dirname "$0")" && pwd)/run-limited.sh"
 max=${AGENT_LOOP_MAX_RETRIES:-3}
 
+. "$(dirname "$0")/repos.sh"
 repos=()
-if top=$(git -C "$base" rev-parse --show-toplevel 2>/dev/null); then
-  repos=("$top")
-else
-  for d in "$base"/*/; do
-    top=$(git -C "$d" rev-parse --show-toplevel 2>/dev/null) || continue
-    # Only a repo's own root, not a folder inside some parent repo. Symlinked repos count:
-    # pwd -P resolves the link, and the link path is kept so reports use the workspace name.
-    [ "$top" = "$(cd "$d" && pwd -P)" ] || continue
-    repos+=("${d%/}")
-  done
-fi
+while IFS= read -r r; do repos+=("$r"); done < <(list_repos "$base")
 
 blocked=0 exhausted=() report=
 for root in ${repos[@]+"${repos[@]}"}; do
   verify="$root/.claude/verify.sh"
   [ -x "$verify" ] || continue
-  state="$(git -C "$root" rev-parse --absolute-git-dir)/agent-loop"
-  mkdir -p "$state"
-
-  # Skip when nothing changed since the last passing run (Q&A turns cost nothing).
-  fp=$( { git -C "$root" rev-parse HEAD 2>/dev/null
-          git -C "$root" diff HEAD 2>/dev/null
-          cd "$root" && git ls-files -o --exclude-standard -z | xargs -0 shasum 2>/dev/null
-        } | shasum | cut -d' ' -f1 )
+  state=$(state_dir "$root")
+  fp=$(fingerprint "$root")
+  # Skip when nothing changed since the last passing run (Q&A turns cost nothing), or since
+  # this session started: work already sitting in a repo isn't this session's to fix.
   [ "$(cat "$state/passed" 2>/dev/null)" = "$fp" ] && continue
+  [ -n "$sid" ] && [ "$(cat "$state/baseline-$sid" 2>/dev/null)" = "$fp" ] && continue
 
   fails="$state/fails-${sid:-nosession}"
   if out=$(cd "$root" && bash "$limit" "$verify" 2>&1); then

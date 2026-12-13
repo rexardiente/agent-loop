@@ -11,6 +11,7 @@ git checkout -q -b main
 mkdir .claude; echo development > .claude/ship-base
 printf '#!/bin/sh\nexit 0\n' > .claude/verify.sh; chmod +x .claude/verify.sh  # opted in
 git add -A; git commit -qm init; git push -q origin main; git remote set-head origin main
+git remote set-url origin git@github.com:o/r.git; git remote set-url --push origin "$t/origin.git"  # GitHub-style name: o/r
 fail=0
 check() { [ "$2" = "$3" ] && echo "ok   $1" || { echo "FAIL $1 (want '$3', got '$2')"; fail=1; }; }
 g() { # command [cwd] -> exit code of the guard
@@ -138,4 +139,33 @@ block 'rm opted/.git/hooks/pre-push'              "$ws"
 allow 'cd linked && git push origin main'         "$ws"   # symlinked, not opted in
 mkdir -p "$ext/linked/.claude"; printf '#!/bin/sh\nexit 0\n' > "$ext/linked/.claude/verify.sh"; chmod +x "$ext/linked/.claude/verify.sh"
 block 'cd linked && git push origin main'         "$ws"   # symlinked, now opted in
+# gh commands are judged by the repo they name, from anywhere (o/r is the opted-in repo)
+git init -q "$ext/other"; git -C "$ext/other" remote add origin https://github.com/acme/other.git; ln -s "$ext/other" "$ws/other"
+export CLAUDE_PROJECT_DIR="$ws"   # a session opened at the workspace root, then cd'd around
+for at in "$ws" "$ws/plain"; do
+  block 'gh pr merge 16 -R o/r'                                       "$at"
+  block 'gh pr -R o/r merge 16'                                       "$at"
+  block 'gh pr merge https://github.com/o/r/pull/16'                  "$at"
+  block 'GH_REPO=o/r gh pr merge 16'                                  "$at"
+  block 'gh api -X PUT repos/o/r/pulls/16/merge'                      "$at"
+  block 'gh api -X PATCH repos/O/R/git/refs/heads/main -f sha=abc'    "$at"
+  block 'gh pr merge 16 -R github.com/o/r'                            "$at"
+  allow 'gh pr merge 16 -R acme/other'                                "$at"
+  allow 'gh api -X PATCH repos/acme/other/git/refs/heads/main -f sha=x' "$at"
+done
+block 'gh pr merge 16 -R $REPO'                                       "$ws/plain"
+allow 'gh pr merge 16'                                                "$ws/plain"   # names nothing: plain's own rules
+unset CLAUDE_PROJECT_DIR
+# the session root, not the folder a command runs in, decides hook-tamper checks
+tamper() { check "blocks from plain (session at ws): $1" "$(CLAUDE_PROJECT_DIR="$ws" g "$1" "$ws/plain")" 2; }
+tamper 'rm ../opted/.git/hooks/pre-push'
+tamper 'git -C ../opted config core.hooksPath /x'
+# switching opt-in off doesn't switch the rules off
+chmod -x "$t/w/.claude/verify.sh"
+block 'gh pr merge 16'
+block 'git push origin main'
+mv "$t/w/.claude/verify.sh" "$t/w/.claude/verify.sh.off"
+block 'gh pr merge 16'                                                # still on origin's default branch
+block 'cd opted && git push origin main'                              "$ws"
+mv "$t/w/.claude/verify.sh.off" "$t/w/.claude/verify.sh"; chmod +x "$t/w/.claude/verify.sh"
 exit $fail

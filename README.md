@@ -38,19 +38,21 @@ Requires git 2.31+ (`install-git-hook.sh` uses `--path-format`; `ship-pr` re-shi
 
 ## Multi-repo workspaces
 
-A workspace is a folder holding several repos, cloned there or symlinked in, that is not itself a repo. Open Claude Code at the workspace root and the plugin covers every repo in it. **Each repo opts in on its own**: only repos with an executable `.claude/verify.sh` get the gate, the guards and auto-merge. Others are left alone.
+A workspace is a folder holding several repos, cloned there or symlinked in. The workspace root may itself be a repo (e.g. one that commits symlinks to other repos). Open Claude Code at the workspace root and the plugin covers every repo in it. **Each repo opts in on its own**: only repos with `.claude/verify.sh` get the gate, the guards and auto-merge. Others are left alone.
 
-1. Enable the plugin once at the workspace root: merge `templates/settings.json` into `<workspace>/.claude/settings.json`.
+1. Enable the plugin once at the workspace root: merge `templates/settings.json` into `<workspace>/.claude/settings.json`. If the root isn't a repo, that file lives on your machine only, so each teammate adds it.
 2. Opt a repo in: add `.claude/verify.sh` (and optionally `risky-paths`, `ship-base`) to that repo, as in "Turn it on in a repo" above.
-3. Install the git hook in every opted-in repo: `bash <plugin>/scripts/install-git-hook.sh --workspace <workspace>`.
+3. Install the git hook in every opted-in repo: `bash <plugin>/scripts/install-git-hook.sh --workspace <workspace>`. Rerun it after plugin updates.
 4. Add `templates/workspace-CLAUDE.md` to the workspace's `CLAUDE.md`.
 
-What changes in a workspace session:
-- **Check gate:** on stop, it runs `verify.sh` in every opted-in repo one level down that changed since its last pass, and reports failures by repo name (the symlink name for linked repos).
-- **Guards:** a push or merge is judged by its target repo (`cd <repo> && …`, `git -C <repo> …`). Non-opted repos aren't blocked. Hook-tampering commands are blocked anywhere in a workspace that holds an opted-in repo.
+What happens in a workspace session:
+- **Check gate:** on stop, it runs `verify.sh` in every opted-in repo (the root's own repo plus each independent repo one level down) that changed since its last pass **and since this session started**. Work that was already sitting in a repo when the session opened isn't held against the agent. Failures are reported by repo name (the link name for symlinked repos).
+- **Guards:** a push is judged by its target repo (`cd <repo> && …`, `git -C <repo> …`). A `gh` command is judged by the repo it names (`-R`, `GH_REPO`, a PR URL, `repos/OWNER/NAME/` in an API path), matched against the origin remotes of the workspace's opted-in repos. A name only known at run time (`-R $REPO`) is blocked. A `gh` command that names no repo is judged by the folder it runs in. Repos that haven't opted in aren't blocked.
+- **Opt-in can't be switched off by the agent:** a repo counts as opted in while `.claude/verify.sh` exists in any mode, or while it's on the remote default branch. Deleting it or `chmod -x` doesn't lift the guards.
+- **Hook tampering** (`core.hooksPath`, `.git/hooks/pre-push`, `CLAUDECODE`) is blocked anywhere in a session whose workspace holds an opted-in repo.
 - **`ship-pr`:** run it from inside the repo you changed, once per repo.
 
-Limits: only repos one level down count, and a repo nested deeper isn't seen. A session opened inside one repo works as before.
+Limits: only repos one level down count, so a repo nested deeper isn't seen. A session opened inside one repo works as before.
 
 ## Branching models
 
