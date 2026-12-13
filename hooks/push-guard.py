@@ -43,14 +43,18 @@ def git(d, *args):
 
 def opted(d):
     """Is d inside a repo that opted in to agent-loop? Opted in = .claude/verify.sh exists (any
-    mode) or is on the remote default branch, so deleting it or chmod -x doesn't switch rules off."""
+    mode) or is on the remote default or develop branch, so deleting it or chmod -x doesn't switch
+    rules off."""
     top = git(d, "rev-parse", "--show-toplevel")
     if not top:
         return False
     if os.path.exists(os.path.join(top, ".claude", "verify.sh")):
         return True
-    return subprocess.run(["git", "-C", top, "cat-file", "-e", "origin/HEAD:.claude/verify.sh"],
-                          capture_output=True).returncode == 0
+    # On the remote's default branch, or on a git-flow integration branch (verify.sh reaches
+    # origin/development long before a release brings it to main).
+    return any(subprocess.run(["git", "-C", top, "cat-file", "-e", f"{ref}:.claude/verify.sh"],
+                              capture_output=True).returncode == 0
+               for ref in ("origin/HEAD", "origin/development", "origin/develop"))
 
 
 def repos_under(base):

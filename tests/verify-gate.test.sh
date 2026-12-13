@@ -95,5 +95,7 @@ check "own repo: untracked change still checked"   "$(printf '{"session_id":"o1"
 export AGENT_LOOP_STATE="$ws/notes/reg"; mkdir -p "$AGENT_LOOP_STATE"; echo "$sr" > "$AGENT_LOOP_STATE/w9"
 check "registry: outside repo checked"             "$(printf '{"session_id":"w9"}' | CLAUDE_PROJECT_DIR="$ws" bash "$gate" 2>"$ws/notes/err" >/dev/null; echo $?)" 2
 check "registry: names it"                         "$(grep -c "$(basename "$sr")/.claude/verify.sh failed" "$ws/notes/err")" 1
+chmod -x "$sr/.claude/verify.sh"
+check "chmod -x verify.sh: gate still runs"         "$(printf '{"session_id":"x1"}' | CLAUDE_PROJECT_DIR="$sr" bash "$gate" >/dev/null 2>&1; echo $?)" 2
 unset AGENT_LOOP_STATE; rm -rf "$sr"
 exit $fail
