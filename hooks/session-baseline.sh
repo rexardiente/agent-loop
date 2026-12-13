@@ -8,7 +8,7 @@ sid=$(field session_id); [ -n "$sid" ] || exit 0
 base=${CLAUDE_PROJECT_DIR:-$(field cwd)}; base=${base:-$(pwd)}
 . "$(dirname "$0")/repos.sh"
 while IFS= read -r root; do
-  [ -x "$root/.claude/verify.sh" ] || continue
+  [ -e "$root/.claude/verify.sh" ] || continue
   state=$(state_dir "$root")
   # Once per session: SessionStart also fires on resume and after compaction, and a later
   # write would bless whatever the agent had broken by then.

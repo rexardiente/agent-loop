@@ -175,4 +175,12 @@ mv "$t/w/.claude/verify.sh" "$t/w/.claude/verify.sh.off"
 block 'gh pr merge 16'                                                # still on origin's default branch
 block 'cd opted && git push origin main'                              "$ws"
 mv "$t/w/.claude/verify.sh.off" "$t/w/.claude/verify.sh"; chmod +x "$t/w/.claude/verify.sh"
+# git-flow: verify.sh is only on origin/development (not yet on main), then deleted locally
+gf=$(mktemp -d); git init -q --bare "$gf/o.git"; git clone -q "$gf/o.git" "$gf/w" 2>/dev/null
+git -C "$gf/w" checkout -q -b main; git -C "$gf/w" commit -q --allow-empty -m init; git -C "$gf/w" push -q origin main
+git -C "$gf/w" checkout -q -b development; mkdir "$gf/w/.claude"; printf '#!/bin/sh\n' > "$gf/w/.claude/verify.sh"
+git -C "$gf/w" add -A; git -C "$gf/w" commit -qm optin; git -C "$gf/w" push -q origin development
+git -C "$gf/w" checkout -q main; git -C "$gf/w" remote set-head origin main; git -C "$gf/w" fetch -q
+block 'git push origin main'                                          "$gf/w"   # verify.sh only on origin/development
+rm -rf "$gf"
 exit $fail

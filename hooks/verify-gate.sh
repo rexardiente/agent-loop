@@ -31,7 +31,7 @@ own=$(git -C "$base" rev-parse --show-toplevel 2>/dev/null || true)
 blocked=0 exhausted=() report=
 for root in ${repos[@]+"${repos[@]}"}; do
   verify="$root/.claude/verify.sh"
-  [ -x "$verify" ] || continue
+  [ -e "$verify" ] || continue  # exists is enough: chmod -x must not switch the gate off
   state=$(state_dir "$root")
   fp=$(fingerprint "$root")
   # Skip when nothing changed since the last passing run (Q&A turns cost nothing), or since
@@ -45,7 +45,7 @@ for root in ${repos[@]+"${repos[@]}"}; do
   if [ "$root" != "$own" ] && [ -n "$sid" ] && [ -e "$state/baseline-$sid" ] && [ ! -e "$state/touched-$sid" ]; then continue; fi
 
   fails="$state/fails-${sid:-nosession}"
-  if out=$(cd "$root" && bash "$limit" "$verify" 2>&1); then
+  if out=$(cd "$root" && bash "$limit" bash "$verify" 2>&1); then
     echo "$fp" > "$state/passed"
     rm -f "$fails"
     continue
