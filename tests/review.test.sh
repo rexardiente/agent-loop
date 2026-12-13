@@ -53,4 +53,22 @@ git checkout -q a.txt; mate 'git rm -q broken && git commit -qm unbreak && git p
 new_session; run "git worktree add -q $t/rev origin/pr-broken"
 check "review in a new worktree: baseline written"     "$([ -s "$(git -C "$t/rev" rev-parse --absolute-git-dir)/agent-loop/baseline-$sid" ] && echo yes)" yes
 check "review in a new worktree: doesn't block"        "$(stop)" 0
+git worktree remove --force "$t/rev"
+# identity from the environment (CI, bots): config says me@, commits say bot@
+reset_me; new_session
+export GIT_COMMITTER_EMAIL=bot@example.com GIT_AUTHOR_EMAIL=bot@example.com GIT_COMMITTER_NAME=Bot GIT_AUTHOR_NAME=Bot
+run 'git checkout -q -b feat2 && touch broken && git add -A && git commit -qm bot && git push -q -u origin feat2'
+check "env identity: own commit + push not blessed"    "$(stop)" 2
+unset GIT_COMMITTER_EMAIL GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_AUTHOR_NAME
+reset_me; git push -q origin --delete feat2 2>/dev/null; git branch -qD feat2
+# the gate catches up on a move no PostToolUse hook saw (e.g. `checkout && failing tests`)
+new_session; git checkout -q pr-broken
+check "gate catch-up: unseen checkout of a PR"         "$(stop)" 0
+reset_me; new_session; touch broken; git add -A; git commit -qm "local, unseen"
+check "gate catch-up: unseen own commit still held"    "$(stop)" 2
+reset_me
+# GitHub-style PR ref without a branch (fork or merged PR fetched by gh)
+mate 'git checkout -q -b fork origin/main && echo z > broken && git add -A && git commit -qm "fork: broken" && git push -q origin HEAD:refs/pull/1/head'
+new_session; run 'git fetch -q origin refs/pull/1/head:pr-1 && git checkout -q pr-1'
+check "refs/pull PR: review doesn't block"             "$(stop)" 0
 exit $fail
