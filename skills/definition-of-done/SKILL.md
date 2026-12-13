@@ -1,0 +1,16 @@
+---
+name: definition-of-done
+description: The team's bar for finishing a coding task. Use before reporting any code change as done, fixed or complete, and when unsure what "good code" means in this repo.
+---
+# Definition of done
+
+A change is done when all of these hold. Not before.
+
+1. **It does the whole task.** Callers, tests, fixtures, config and exports your change affects are updated too.
+2. **New logic has a test.** A branch, loop, parser, money or security code gets at least one small test that fails without your change.
+3. **The repo's checks pass.** Run `.claude/verify.sh` (or the commands in CLAUDE.md) yourself. The Stop hook will run it anyway and block you if it fails.
+4. **Checks were not weakened.** Never skip, delete or loosen a test, add `any`/`# type: ignore`, or disable a lint rule to get green. If a check is truly wrong, stop and say why.
+5. **A second pair of eyes looked.** For anything beyond a trivial edit, spawn the `verifier` subagent with the task and changed files. Fix every FAIL finding, then re-run it.
+6. **The report is honest.** Say what you verified, how, and what you did not check.
+
+If a repo has no `.claude/verify.sh`, say so in your report and suggest adding one (template in the agent-loop repo: `templates/verify.sh`).

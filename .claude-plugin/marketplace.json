@@ -1,0 +1,14 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "agent-loop",
+  "description": "Team marketplace for the high-trust agent loop.",
+  "owner": { "name": "Rex Ardiente" },
+  "plugins": [
+    {
+      "name": "agent-loop",
+      "description": "Agent writes good code, agent verifies it: a Stop-hook check gate, a verifier subagent and a definition of done.",
+      "source": "./",
+      "category": "productivity"
+    }
+  ]
+}

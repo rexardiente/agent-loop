@@ -1,0 +1,6 @@
+{
+  "extraKnownMarketplaces": {
+    "agent-loop": { "source": { "source": "github", "repo": "rexardiente/agent-loop" } }
+  },
+  "enabledPlugins": { "agent-loop@agent-loop": true }
+}
