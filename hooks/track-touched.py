@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""PreToolUse(Edit|Write|MultiEdit|NotebookEdit|Bash): remember which opted-in repos this session
+works in, so the Stop gate holds the agent only to repos it touched, not to another session's
+changes in the same workspace.
+
+Marks <repo's git dir>/agent-loop/touched-<session_id>. Edits mark the file's repo. A Bash command
+marks the repo of each command's folder (cwd, `cd X`, `git -C X`) and of any path argument inside
+a repo, unless the command only reads (ls, cat, grep, git status/log/diff...).
+shortcut: a write the command text doesn't show (a script that edits another repo) isn't seen;
+the gate's fallback (no session baseline -> check every changed repo) doesn't cover that case.
+Never blocks: always exits 0.
+"""
+import importlib.util, json, os, sys
+
+here = os.path.dirname(os.path.abspath(__file__))
+spec = importlib.util.spec_from_file_location("push_guard", os.path.join(here, "push-guard.py"))
+pg = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pg)
+
+EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+READ_ONLY = {"ls", "cat", "head", "tail", "less", "more", "grep", "egrep", "rg", "find", "fd", "wc",
+             "pwd", "echo", "printf", "which", "type", "file", "stat", "du", "df", "tree", "diff",
+             "jq", "sort", "uniq", "cut", "true", "test", "["}
+GIT_READ_ONLY = {"status", "log", "diff", "show", "branch", "fetch", "remote", "rev-parse",
+                 "ls-files", "ls-remote", "blame", "describe", "shortlog", "grep", "config"}
+
+
+def git_sub(seg):
+    """git's subcommand, skipping global options (-C x, -c k=v)."""
+    j = 1
+    while j < len(seg) and seg[j].startswith("-"):
+        j += 2 if seg[j] in ("-C", "-c", "--git-dir", "--work-tree") else 1
+    return seg[j] if j < len(seg) else ""
+
+
+def read_only(seg):
+    name = os.path.basename(seg[0])
+    if name in READ_ONLY:
+        return True
+    if name == "git":
+        return git_sub(seg) in GIT_READ_ONLY
+    if name == "gh":  # gh works on GitHub; only these write local files
+        return pg.gh_positionals(seg)[:2] not in (["pr", "checkout"], ["repo", "clone"])
+    return False
+
+
+def dirs_in(cmd, cwd):
+    """Folders a Bash command may write in."""
+    out, d = set(), cwd
+    for seg in pg.segments(cmd):
+        seg, _, _ = pg.unwrap(seg)
+        if not seg:
+            continue
+        if seg[0] == "cd" and len(seg) > 1:
+            d = os.path.join(d, os.path.expanduser(seg[1]))
+            continue
+        inner = pg.nested(seg)
+        if inner is not None:
+            out |= dirs_in(inner, d)
+            continue
+        if read_only(seg):
+            continue
+        out.add(d)
+        for k, a in enumerate(seg):
+            if k and seg[k - 1] == "-C":
+                out.add(os.path.join(d, os.path.expanduser(a)))
+            elif not a.startswith("-") and ("/" in a or os.path.exists(os.path.join(d, a))):
+                p = os.path.join(d, os.path.expanduser(a))
+                out.add(p if os.path.isdir(p) else os.path.dirname(p))
+    return out
+
+
+def mark(d, sid):
+    while d and not os.path.isdir(d):  # a file about to be created: use its nearest folder
+        d = os.path.dirname(d)
+    if not d or not pg.opted(d):
+        return
+    gitdir = pg.git(d, "rev-parse", "--absolute-git-dir")
+    if gitdir:
+        state = os.path.join(gitdir, "agent-loop")
+        os.makedirs(state, exist_ok=True)
+        open(os.path.join(state, f"touched-{sid}"), "a").close()
+
+
+def main():
+    try:
+        data = json.load(sys.stdin)
+        sid = data.get("session_id")
+        cwd = data.get("cwd") or os.getcwd()
+        tool, inp = data.get("tool_name"), data.get("tool_input") or {}
+        if not sid:
+            return 0
+        if tool in EDIT_TOOLS:
+            path = inp.get("file_path") or inp.get("notebook_path")
+            if path:
+                mark(os.path.dirname(os.path.join(cwd, path)), sid)
+        elif tool == "Bash":
+            for d in dirs_in(inp.get("command") or "", cwd):
+                mark(d, sid)
+    except Exception:
+        pass  # tracking must never get in the agent's way
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

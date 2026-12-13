@@ -1,6 +1,6 @@
 {
   "name": "agent-loop",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "High-trust coding loop: the agent cannot finish while the repo's checks fail, and a fresh-eyes verifier reviews its work.",
   "author": { "name": "Rex Ardiente" }
 }

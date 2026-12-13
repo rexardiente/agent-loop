@@ -70,10 +70,20 @@ base_=$(cd "$(dirname "$gate")" && pwd)/session-baseline.sh
 touch "$ext/linked/broken"
 printf '{"session_id":"b1"}' | CLAUDE_PROJECT_DIR="$rw" bash "$base_"
 check "baseline: pre-existing failure not held"    "$(rwrun b1)" 0
+track_="$(cd "$(dirname "$gate")" && pwd)/track-touched.py"
+wrote() { printf '{"session_id":"%s","tool_name":"Write","tool_input":{"file_path":"%s"},"cwd":"%s"}' "$1" "$2" "$rw" | python3 "$track_"; }
 echo more > "$ext/linked/new.txt"
-check "baseline: session changes it -> checked"    "$(rwrun b1)" 2
+check "baseline: changed but not touched -> allow" "$(rwrun b1)" 0
+wrote b1 "$rw/linked/new.txt"
+check "baseline: session touched it -> checked"    "$(rwrun b1)" 2
 check "baseline: other sessions still checked"     "$(rwrun b2)" 2
 printf '{"session_id":"b1"}' | CLAUDE_PROJECT_DIR="$rw" bash "$base_"   # resume/compaction: same session again
 check "baseline: a later SessionStart can't bless it" "$(rwrun b1)" 2
+# two sessions in one workspace: only the one that touched the repo is held to it
 rm -f "$ext/linked/broken" "$ext/linked/new.txt"
+for sx in A B; do printf '{"session_id":"%s"}' "$sx" | CLAUDE_PROJECT_DIR="$rw" bash "$base_"; done
+touch "$ext/linked/broken"; wrote B "$rw/linked/broken"
+check "two sessions: the toucher is blocked"       "$(rwrun B)" 2
+check "two sessions: the other one is not"         "$(rwrun A)" 0
+rm -f "$ext/linked/broken"
 exit $fail

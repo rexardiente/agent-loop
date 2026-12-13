@@ -30,6 +30,10 @@ for root in ${repos[@]+"${repos[@]}"}; do
   # this session started: work already sitting in a repo isn't this session's to fix.
   [ "$(cat "$state/passed" 2>/dev/null)" = "$fp" ] && continue
   [ -n "$sid" ] && [ "$(cat "$state/baseline-$sid" 2>/dev/null)" = "$fp" ] && continue
+  # With a session baseline, only repos this session touched (track-touched.py) are its to fix:
+  # another session's changes in the same workspace don't block this one. Without a baseline
+  # (plugin enabled mid-session), tracking may be incomplete, so every changed repo is checked.
+  if [ -n "$sid" ] && [ -e "$state/baseline-$sid" ] && [ ! -e "$state/touched-$sid" ]; then continue; fi
 
   fails="$state/fails-${sid:-nosession}"
   if out=$(cd "$root" && bash "$limit" "$verify" 2>&1); then
