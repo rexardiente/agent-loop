@@ -122,6 +122,8 @@ def gh_target(seg, env, d, root):
     """(applies, path): does a gh command fall under agent-loop, and which local repo decides
     the protected branches."""
     named = named_repo(seg, env)
+    if "graphql" in gh_positionals(seg):
+        named = "$graphql"  # node IDs, no repo name: can't tell which repo, so be strict
     if named is None:
         return opted(d), d
     if "$" in named or "`" in named:
@@ -293,9 +295,14 @@ def check(cmd, cwd, root=None):
               "touches the git pre-push hook or core.hooksPath; ask a person to change it" if HOOKS_OFF.search(cmd) else None)
     if tamper and (workspace_opted(root) or workspace_opted(cwd)):
         return tamper
+    # GH_REPO set anywhere in the command (export GH_REPO=..; env GH_REPO=.. gh ..) counts.
+    m = re.search(r"\bGH_REPO=['\"]?([^\s;&|'\"]+)", cmd)
+    gh_repo = m.group(1) if m else None
     d = cwd
     for seg in segments(cmd):
         seg, fed, env = unwrap(seg)
+        if gh_repo and "GH_REPO" not in env:
+            env["GH_REPO"] = gh_repo
         if not seg:
             continue
         if seg[0] == "cd" and len(seg) > 1:

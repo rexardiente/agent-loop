@@ -62,4 +62,11 @@ check "workspace: opted repo hooked"    "$(grep -c 'agent-loop pre-push' "$ws/op
 check "workspace: symlinked repo hooked" "$(grep -c 'agent-loop pre-push' "$ext/linked/.git/hooks/pre-push")" 1
 check "workspace: plain repo untouched" "$([ -e "$ws/plain/.git/hooks/pre-push" ] && echo yes || echo no)" no
 check "workspace: says it skipped"      "$(printf '%s' "$out" | grep -c 'skip plain')" 1
+# --workspace where the root is itself a repo holding linked repos (the niksen layout)
+rw=$(mktemp -d); trap 'rm -rf "$t" "$ws" "$ext" "$rw"' EXIT
+git init -q "$rw"; mkdir "$rw/.claude"; printf '#!/bin/sh\n' > "$rw/.claude/verify.sh"
+git init -q "$ext/linked2"; mkdir "$ext/linked2/.claude"; printf '#!/bin/sh\n' > "$ext/linked2/.claude/verify.sh"; ln -s "$ext/linked2" "$rw/linked2"
+bash "$install" --workspace "$rw" >/dev/null 2>&1
+check "repo-root workspace: root hooked"   "$(grep -c 'agent-loop pre-push' "$rw/.git/hooks/pre-push" 2>/dev/null)" 1
+check "repo-root workspace: linked hooked" "$(grep -c 'agent-loop pre-push' "$ext/linked2/.git/hooks/pre-push" 2>/dev/null)" 1
 exit $fail

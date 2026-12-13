@@ -73,5 +73,7 @@ check "baseline: pre-existing failure not held"    "$(rwrun b1)" 0
 echo more > "$ext/linked/new.txt"
 check "baseline: session changes it -> checked"    "$(rwrun b1)" 2
 check "baseline: other sessions still checked"     "$(rwrun b2)" 2
+printf '{"session_id":"b1"}' | CLAUDE_PROJECT_DIR="$rw" bash "$base_"   # resume/compaction: same session again
+check "baseline: a later SessionStart can't bless it" "$(rwrun b1)" 2
 rm -f "$ext/linked/broken" "$ext/linked/new.txt"
 exit $fail

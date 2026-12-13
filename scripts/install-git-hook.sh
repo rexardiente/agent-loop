@@ -10,14 +10,13 @@ if [ "${1:-}" = "--workspace" ]; then
   # Every opted-in repo one level down in a workspace folder, cloned there or symlinked in.
   # shortcut: install only; uninstall each repo by hand.
   ws=${2:?usage: install-git-hook.sh --workspace <dir>}; rc=0
-  for d in "$ws"/*/; do
-    top=$(git -C "$d" rev-parse --show-toplevel 2>/dev/null) || continue
-    [ "$top" = "$(cd "$d" && pwd -P)" ] || continue
-    name=$(basename "${d%/}")
-    if [ ! -x "$d/.claude/verify.sh" ]; then echo "install-git-hook: skip $name (no .claude/verify.sh)"; continue; fi
+  . "$here/hooks/repos.sh"
+  while IFS= read -r d; do
+    name=$(basename "$d")
+    if [ ! -e "$d/.claude/verify.sh" ]; then echo "install-git-hook: skip $name (no .claude/verify.sh)"; continue; fi
     echo "install-git-hook: $name"
     bash "$0" "$d" || rc=1
-  done
+  done < <(list_repos "$ws")
   exit $rc
 fi
 uninstall=0
