@@ -1,11 +1,34 @@
 {
-  "description": "agent-loop: check gate on Stop, pkill guard on Bash",
+  "description": "agent-loop: check gate on Stop; pkill and merge guards on Bash",
   "hooks": {
     "Stop": [
-      { "hooks": [ { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/verify-gate.sh\"", "timeout": 900, "statusMessage": "Running repo checks" } ] }
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/verify-gate.sh\"",
+            "timeout": 900,
+            "statusMessage": "Running repo checks"
+          }
+        ]
+      }
     ],
     "PreToolUse": [
-      { "matcher": "Bash", "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/pkill-guard.py\"", "timeout": 5 } ] }
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/pkill-guard.py\"",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/merge-guard.sh\"",
+            "timeout": 5
+          }
+        ]
+      }
     ]
   }
 }

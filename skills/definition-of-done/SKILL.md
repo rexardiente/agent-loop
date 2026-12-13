@@ -11,6 +11,7 @@ A change is done when all of these hold. Not before.
 3. **The repo's checks pass.** Run `.claude/verify.sh` (or the commands in CLAUDE.md) yourself. The Stop hook will run it anyway and block you if it fails.
 4. **Checks were not weakened.** Never skip, delete or loosen a test, add `any`/`# type: ignore`, or disable a lint rule to get green. If a check is truly wrong, stop and say why.
 5. **A second pair of eyes looked.** For anything beyond a trivial edit, spawn the `verifier` subagent with the task and changed files. Fix every FAIL finding, then re-run it.
-6. **The report is honest.** Say what you verified, how, and what you did not check.
+6. **Ship through `ship-pr`.** When the work should go out as a PR, use the `ship-pr` skill. It merges routine changes and leaves risky ones for a person. Never merge any other way.
+7. **The report is honest.** Say what you verified, how, and what you did not check.
 
 If a repo has no `.claude/verify.sh`, say so in your report and suggest adding one (template in the agent-loop repo: `templates/verify.sh`).

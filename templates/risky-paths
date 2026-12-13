@@ -1,0 +1,10 @@
+# Copy to <repo>/.claude/risky-paths. Any change matching these needs a human review.
+# .claude/**, .github/** and CODEOWNERS are always risky and need not be listed.
+**/migrations/**
+prisma/schema.prisma
+**/*.sql
+infra/**
+package.json
+*lock*
+Dockerfile
+**/docker-compose*

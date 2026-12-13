@@ -9,6 +9,7 @@ The team's high-trust coding loop, as one Claude Code plugin: **agent writes goo
 | `hooks/verify-gate.sh` (Stop hook) | The agent can't finish while `<repo>/.claude/verify.sh` fails. Failures go back to the agent to fix. Max 3 retries per session, then it hands back to a human. Skips when nothing changed since the last pass. |
 | `agents/verifier.md` | Read-only, fresh-eyes reviewer (Sonnet). Checks the change against the task, finds bugs, and catches weakened tests. |
 | `skills/definition-of-done/` | The shared bar for "good code" and "done". |
+| `skills/ship-pr/` | The only way the agent ships. It opens the PR and **merges routine changes**. Risky ones (schema, infra, `.claude/`, `.github/`, large diffs, missing or failing checks) get a `needs-human` label and wait for you. A hook blocks direct `gh pr merge`. |
 | `agents/scout.md` | Cheap Haiku explorer for finding code. |
 | `hooks/pkill-guard.py` | Blocks the macOS `pkill` pattern-flag footgun. |
 
@@ -26,11 +27,13 @@ To try it from a local checkout, run `/plugin marketplace add ~/Development/agen
 1. Copy `templates/verify.sh` to `<repo>/.claude/verify.sh`, edit the commands, then `chmod +x`. **No verify.sh means no gate.** Opting in per repo is deliberate.
 2. Merge `templates/settings.json` into `<repo>/.claude/settings.json`. Anyone who clones the repo is then prompted to install the plugin.
 3. Add `templates/CLAUDE.md` to the repo's CLAUDE.md.
+4. Optional: copy `templates/risky-paths` to `<repo>/.claude/risky-paths` and edit it. Add `.claude/reviewers` (one GitHub login per line) to request reviews on risky PRs.
 
 ## Knobs
 
 - `AGENT_LOOP_SKIP=1`: disable the gate for one session.
 - `AGENT_LOOP_MAX_RETRIES=5`: change the retry cap (default 3).
+- `AGENT_LOOP_MAX_FILES` / `AGENT_LOOP_MAX_LINES`: the size limits above which `ship-pr` hands a PR to a human (defaults 30 / 400).
 - State lives in `.git/agent-loop/` (never committed).
 
 ## Update everyone
@@ -41,11 +44,16 @@ Bump `version` in `.claude-plugin/plugin.json`, then push. Teammates get the upd
 
 ```
 bash tests/verify-gate.test.sh
+bash tests/ship-pr.test.sh
 ```
 
 ## Measure trust, not volume
 
 The number that matters is the **share of agent PRs merged with no human fix-up commits**, not the PR count. Track it per repo. Automate a repo's triggers only once it is consistently high.
+
+## No server CI needed
+
+The local gate is the trusted check, so this works on GitHub Free with no Actions minutes. GitHub Free doesn't enforce branch protection on private repos, so `ship-pr` makes the routine-or-risky decision locally. Its limit: a person who disables the plugin can still merge by hand.
 
 ## Next (only once the loop is trusted)
 
