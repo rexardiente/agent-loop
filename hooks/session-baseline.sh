@@ -10,7 +10,9 @@ base=${CLAUDE_PROJECT_DIR:-$(field cwd)}; base=${base:-$(pwd)}
 while IFS= read -r root; do
   [ -x "$root/.claude/verify.sh" ] || continue
   state=$(state_dir "$root")
-  fingerprint "$root" > "$state/baseline-$sid"
+  # Once per session: SessionStart also fires on resume and after compaction, and a later
+  # write would bless whatever the agent had broken by then.
+  [ -e "$state/baseline-$sid" ] || fingerprint "$root" > "$state/baseline-$sid"
   # keep the folder small: drop baselines older than 14 days
   find "$state" -name 'baseline-*' -mtime +14 -delete 2>/dev/null
 done < <(list_repos "$base")

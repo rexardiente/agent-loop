@@ -153,6 +153,13 @@ for at in "$ws" "$ws/plain"; do
   allow 'gh pr merge 16 -R acme/other'                                "$at"
   allow 'gh api -X PATCH repos/acme/other/git/refs/heads/main -f sha=x' "$at"
 done
+for at in "$ws" "$ws/plain"; do
+  block "gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:\"x\"}) { clientMutationId } }'" "$at"
+  block 'export GH_REPO=o/r; gh pr merge 16'                          "$at"
+  block 'env GH_REPO=o/r gh pr merge 16'                              "$at"
+  allow "gh api graphql -f query='query { viewer { login } }'"        "$at"
+  allow 'export GH_REPO=acme/other; gh pr merge 16'                   "$at"
+done
 block 'gh pr merge 16 -R $REPO'                                       "$ws/plain"
 allow 'gh pr merge 16'                                                "$ws/plain"   # names nothing: plain's own rules
 unset CLAUDE_PROJECT_DIR
