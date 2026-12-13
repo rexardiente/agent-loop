@@ -53,11 +53,25 @@ is_protected() { local p; for p in ${protected[@]+"${protected[@]}"}; do [[ $1 =
 [ -z "$(git status --porcelain)" ] || { echo "ship-pr: uncommitted changes; commit first" >&2; exit 1; }
 
 git fetch -q origin "$base"
+# Parallel sessions: the base may have moved since this branch started. Ship on top of it, so the
+# checks and CI test what will actually merge. A conflict goes to a human, branch left as it was.
+rebase_note=
+if ! git merge-base --is-ancestor "origin/$base" HEAD; then
+  if [ "$dry" = 1 ]; then
+    rebase_note="behind origin/$base; a real run rebases first"
+  elif git rebase -q "origin/$base" >/dev/null 2>&1; then
+    rebase_note="rebased onto the latest origin/$base"
+  else
+    git rebase --abort >/dev/null 2>&1 || true
+    rebase_note="CONFLICTS"
+  fi
+fi
 range="origin/$base...HEAD"
 files=$(git diff --name-only "$range")
 [ -n "$files" ] || { echo "ship-pr: no changes against $base" >&2; exit 1; }
 
 reasons=()
+[ "$rebase_note" != CONFLICTS ] || reasons+=("conflicts with the latest $base; rebase by hand (another session changed the same lines)")
 
 if [ -n "$ship_base" ] && [ "$base" != "$ship_base" ]; then
   reasons+=("base $base is not the declared ship-base ($ship_base)")
@@ -107,7 +121,12 @@ max_files=${AGENT_LOOP_MAX_FILES:-30} max_lines=${AGENT_LOOP_MAX_LINES:-400}
 [ "$nfiles" -le "$max_files" ] || reasons+=("$nfiles files changed (limit $max_files)")
 [ "$nlines" -le "$max_lines" ] || reasons+=("$nlines lines changed (limit $max_lines)")
 
-if [ ! -x .claude/verify.sh ]; then
+. "$(cd "$(dirname "$0")/../../hooks" && pwd)/repos.sh"
+if ! setup_out=$(ensure_setup "$root" 2>&1); then
+  reasons+=("worktree setup (.claude/worktree-setup.sh) failed")
+  verify="not run (setup failed)"
+  printf '%s\n' "$setup_out" | tail -n 40 >&2
+elif [ ! -x .claude/verify.sh ]; then
   reasons+=("repo has no .claude/verify.sh, so nothing verified it")
   verify="none"
 elif out=$(bash "$(cd "$(dirname "$0")/../../hooks" && pwd)/run-limited.sh" .claude/verify.sh 2>&1); then
@@ -123,7 +142,8 @@ if [ ${#reasons[@]} -eq 0 ]; then decision=routine; else decision=needs-human; f
 summary="### agent-loop
 - Decision: **$decision**
 - Base: $branch → $base
-- Checks (.claude/verify.sh): $verify
+- Checks (.claude/verify.sh): $verify${rebase_note:+
+- Base: ${rebase_note/CONFLICTS/conflicts, not rebased}}
 - Size: $nfiles files, $nlines lines"
 for r in ${reasons[@]+"${reasons[@]}"}; do summary+="
 - Needs a human: $r"; done
@@ -170,7 +190,16 @@ fi
 
 # The repo may refuse the merge (method not allowed, required reviews, merge queue): hand it over.
 if [ "$decision" = routine ]; then
-  if ! gh pr merge "$branch" "--$method" --delete-branch; then
+  # In a linked worktree the base is checked out elsewhere, so gh can't switch to it and would
+  # report a failed merge; delete the remote branch ourselves instead.
+  in_worktree=0
+  [ "$(git rev-parse --absolute-git-dir)" = "$(git rev-parse --path-format=absolute --git-common-dir)" ] || in_worktree=1
+  if [ "$in_worktree" = 1 ]; then del=(); else del=(--delete-branch); fi
+  if gh pr merge "$branch" "--$method" ${del[@]+"${del[@]}"}; then
+    [ "$in_worktree" = 0 ] || git push -q origin --delete "$branch" 2>/dev/null || true
+  elif [ "$(gh pr view "$branch" --json state -q .state 2>/dev/null)" = MERGED ]; then
+    :  # merged after all (gh failed on a local step)
+  else
     decision=needs-human
     gh pr comment "$branch" --body "agent-loop: the repo refused the $method merge, so a person needs to merge this." >/dev/null || true
   fi

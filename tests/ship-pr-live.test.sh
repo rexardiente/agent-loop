@@ -71,4 +71,32 @@ rm -rf "$FAKE"; mkdir -p "$FAKE"; echo '{"pass":1}' > "$FAKE/checks"
 git checkout -q main; git branch -qD feat 2>/dev/null; git push -q origin --delete feat 2>/dev/null; git checkout -q -b feat; echo z >> src/a.js; git commit -qam z
 AGENT_LOOP_MERGE_METHOD=fast bash "$ship" --base main >/dev/null 2>&1; check "bad merge method: exit 64" "$?" 64
 check "bad merge method: no PR opened" "$(grep -c '^pr create' "$FAKE/calls" 2>/dev/null || echo 0)" 0
+# parallel sessions: main moved since the branch started
+fresh() { rm -rf "$FAKE"; mkdir -p "$FAKE"; echo '{}' > "$FAKE/checks"
+  git checkout -q main; git pull -q origin main 2>/dev/null; git branch -qD feat 2>/dev/null; git push -q origin --delete feat 2>/dev/null
+  git checkout -q -b feat; }
+moves_main() { ( cd "$t/human" && git checkout -q main && git pull -q origin main && eval "$1" && git commit -qam "$2" && git push -q origin main ); }
+fresh; echo p1 > src/p1.js; git add -A; git commit -qm p1
+moves_main 'echo other > src/other.js && git add -A' other-session
+out=$(bash "$ship" --base main --dry-run 2>&1); check "dry run: notes it would rebase" "$(printf '%s' "$out" | grep -c 'a real run rebases first')" 1
+check "dry run: branch untouched" "$(git merge-base --is-ancestor origin/main HEAD && echo rebased || echo untouched)" untouched
+AGENT_LOOP_CI_WAIT=0 bash "$ship" --base main >/dev/null 2>&1; check "behind main: ships" "$?" 0
+check "behind main: rebased first"   "$(git merge-base --is-ancestor origin/main HEAD && echo yes)" yes
+check "behind main: merged"          "$(grep -c '^pr merge' "$FAKE/calls")" 1
+fresh; echo mine > src/a.js; git commit -qam mine
+moves_main 'echo theirs > src/a.js' theirs
+before=$(git rev-parse HEAD)
+AGENT_LOOP_CI_WAIT=0 bash "$ship" --base main >/dev/null 2>&1; check "conflict: exits 0" "$?" 0
+check "conflict: not merged"         "$(grep -c '^pr merge' "$FAKE/calls")" 0
+check "conflict: needs-human"        "$(grep -c 'add-label needs-human' "$FAKE/calls")" 1
+check "conflict: branch left as is"  "$(git rev-parse HEAD)" "$before"
+check "conflict: no rebase in progress" "$([ -d "$(git rev-parse --git-dir)/rebase-merge" ] && echo yes || echo no)" no
+# merging from a linked worktree (claude -w): no local branch switching, remote branch deleted
+fresh; git checkout -q main
+git worktree add -q "$t/wt" -b wt-feat; ( cd "$t/wt" && echo w > src/w.js && git add -A && git commit -qm w )
+( cd "$t/wt" && AGENT_LOOP_CI_WAIT=0 bash "$ship" --base main >/dev/null 2>&1 ); check "worktree: exits 0" "$?" 0
+check "worktree: merged without --delete-branch" "$(grep '^pr merge' "$FAKE/calls" | grep -c -- '--delete-branch')" 0
+check "worktree: merged"             "$(grep -c '^pr merge' "$FAKE/calls")" 1
+check "worktree: remote branch deleted" "$(git ls-remote "$t/origin.git" refs/heads/wt-feat | wc -l | tr -d ' ')" 0
+git worktree remove --force "$t/wt"
 exit $fail

@@ -55,9 +55,22 @@ What happens in a workspace session:
 
 Limits:
 - Repo discovery only looks one level down. Deeper repos are covered only once the session touches them.
-- Two sessions working in the **same** repo still block each other: the one that touched it is held to the whole repo's state.
+- Two sessions in the **same checkout** still block each other. Use a worktree per session (see **Parallel sessions** below).
 - Writes the command text doesn't show aren't tracked: a script that edits another repo, or MCP tools. A command the tracker can't parse fails closed, marking every opted-in repo the session covers.
 - If one stop checks several changed repos, their checks run one after another.
+
+## Parallel sessions: one worktree each
+
+Two sessions in the **same checkout** see each other's half-done changes and can block each other's checks. Give each task its own checkout instead. Claude Code does this with `claude -w <task-name>`, which starts the session in a git worktree under `<repo>/.claude/worktrees/` on its own branch.
+
+agent-loop supports that:
+- `.claude/worktrees/` is added to the repo's local exclude file, so it never shows in `git status` of the main checkout. No commit is needed.
+- **`.claude/worktree-setup.sh`** (optional, per repo; see `templates/worktree-setup.sh`) runs once in each new worktree before its first check, with `AGENT_LOOP_MAIN_CHECKOUT` set, for example to install dependencies and copy `.env`. If it fails, the gate blocks with a clear message.
+- **`ship-pr` rebases onto the latest base** before checking and shipping, so checks and CI test what will actually merge. A conflict means `needs-human`, and the branch is left as it was.
+- `ship-pr` merges from inside a worktree without touching the main checkout.
+- A session that starts in a checkout where another session was active in the last 30 minutes **gets a warning** to use `claude -w`.
+
+Not solved by worktrees: two tasks editing the same lines still conflict at merge time (you resolve it), and dev servers or databases on fixed ports need different ports per session.
 
 ## Branching models
 
@@ -99,6 +112,7 @@ bash tests/ship-pr-live.test.sh   # full ship path with a fake gh
 bash tests/push-guard.test.sh
 bash tests/git-pre-push.test.sh
 bash tests/track-touched.test.sh
+bash tests/worktree.test.sh
 ```
 
 ## Measure trust, not volume
