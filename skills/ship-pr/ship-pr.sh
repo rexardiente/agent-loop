@@ -18,6 +18,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# Checked before anything is pushed, so a bad value can't strand an open PR.
+method=${AGENT_LOOP_MERGE_METHOD:-squash}
+case "$method" in squash|merge|rebase) ;; *) echo "ship-pr: AGENT_LOOP_MERGE_METHOD must be squash, merge or rebase" >&2; exit 64 ;; esac
+
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 branch=$(git rev-parse --abbrev-ref HEAD)
@@ -157,8 +161,6 @@ fi
 
 # The repo may refuse the merge (method not allowed, required reviews, merge queue): hand it over.
 if [ "$decision" = routine ]; then
-  method=${AGENT_LOOP_MERGE_METHOD:-squash}
-  case "$method" in squash|merge|rebase) ;; *) echo "ship-pr: AGENT_LOOP_MERGE_METHOD must be squash, merge or rebase" >&2; exit 64 ;; esac
   if ! gh pr merge "$branch" "--$method" --delete-branch; then
     decision=needs-human
     gh pr comment "$branch" --body "agent-loop: the repo refused the $method merge, so a person needs to merge this." >/dev/null || true

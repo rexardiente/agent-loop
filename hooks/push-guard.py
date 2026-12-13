@@ -4,12 +4,14 @@
 Protected = main, master, the repo's default branch (origin/HEAD), .claude/ship-base and
 every glob in .claude/protected-branches. Exit 2 blocks the call and tells the agent why.
 
-shortcut: reads the command with shlex, so a push hidden in a script, alias or eval gets
-through. ship-pr's base/protected checks are the real gate; this catches the obvious path.
+Commands passed to `bash/sh/zsh/dash -c` and `eval` are checked too.
+shortcut: reads the command with shlex, so a push hidden in a script file or an alias gets
+through; on GitHub Free private repos nothing server-side stops it, so keep agents honest.
 """
 import fnmatch, json, os, shlex, subprocess, sys
 
 SEPARATORS = set("();<>|&")
+SHELLS = {"bash", "sh", "zsh", "dash"}
 PUSH_VALUE_OPTS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
 GIT_VALUE_OPTS = {"-c", "--git-dir", "--work-tree", "--namespace"}
 
@@ -84,6 +86,18 @@ def segments(cmd):
             yield seg
 
 
+def nested(seg):
+    """The command string run by `bash -c '...'` (also -lc, -ec, ...) or `eval ...`, else None."""
+    name = os.path.basename(seg[0])
+    if name == "eval":
+        return " ".join(seg[1:])
+    if name in SHELLS:
+        for k, a in enumerate(seg[1:], 1):
+            if a.startswith("-") and not a.startswith("--") and "c" in a[1:]:
+                return seg[k + 1] if k + 1 < len(seg) else ""
+    return None
+
+
 def check(cmd, cwd):
     d = cwd
     for seg in segments(cmd):
@@ -93,6 +107,12 @@ def check(cmd, cwd):
             continue
         if seg[0] == "cd" and len(seg) > 1:
             d = os.path.join(d, os.path.expanduser(seg[1]))
+            continue
+        inner = nested(seg)
+        if inner is not None:
+            reason = check(inner, d)
+            if reason:
+                return reason
             continue
         if os.path.basename(seg[0]) != "git":
             continue
