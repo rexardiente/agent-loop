@@ -86,4 +86,14 @@ touch "$ext/linked/broken"; wrote B "$rw/linked/broken"
 check "two sessions: the toucher is blocked"       "$(rwrun B)" 2
 check "two sessions: the other one is not"         "$(rwrun A)" 0
 rm -f "$ext/linked/broken"
+# the session's own repo is never scoped: a single-repo session is checked even without tracking
+sr=$(mktemp -d); git init -q "$sr"; git -C "$sr" commit -q --allow-empty -m init
+mkdir "$sr/.claude"; printf '#!/bin/sh\n[ ! -f broken ]\n' > "$sr/.claude/verify.sh"; chmod +x "$sr/.claude/verify.sh"
+printf '{"session_id":"o1"}' | CLAUDE_PROJECT_DIR="$sr" bash "$base_"; touch "$sr/broken"
+check "own repo: untracked change still checked"   "$(printf '{"session_id":"o1"}' | CLAUDE_PROJECT_DIR="$sr" bash "$gate" >/dev/null 2>&1; echo $?)" 2
+# a repo outside the workspace that the session touched (a worktree elsewhere) is checked too
+export AGENT_LOOP_STATE="$ws/notes/reg"; mkdir -p "$AGENT_LOOP_STATE"; echo "$sr" > "$AGENT_LOOP_STATE/w9"
+check "registry: outside repo checked"             "$(printf '{"session_id":"w9"}' | CLAUDE_PROJECT_DIR="$ws" bash "$gate" 2>"$ws/notes/err" >/dev/null; echo $?)" 2
+check "registry: names it"                         "$(grep -c "$(basename "$sr")/.claude/verify.sh failed" "$ws/notes/err")" 1
+unset AGENT_LOOP_STATE; rm -rf "$sr"
 exit $fail
