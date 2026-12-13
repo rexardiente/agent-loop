@@ -61,7 +61,7 @@ max_files=${AGENT_LOOP_MAX_FILES:-30} max_lines=${AGENT_LOOP_MAX_LINES:-400}
 if [ ! -x .claude/verify.sh ]; then
   reasons+=("repo has no .claude/verify.sh, so nothing verified it")
   verify="none"
-elif out=$(.claude/verify.sh 2>&1); then
+elif out=$(bash "$(cd "$(dirname "$0")/../../hooks" && pwd)/run-limited.sh" .claude/verify.sh 2>&1); then
   verify="passed"
 else
   reasons+=(".claude/verify.sh failed")
@@ -91,6 +91,24 @@ else
   gh pr create "${args[@]}" >/dev/null
 fi
 url=$(gh pr view "$branch" --json url -q .url)
+
+# If the repo has its own CI, its result is an independent second gate: wait for it.
+ci_wait=${AGENT_LOOP_CI_WAIT:-1800}
+if [ "$decision" = routine ] && [ "$ci_wait" -gt 0 ]; then
+  waited=0 counts=
+  while :; do
+    counts=$(gh pr checks "$branch" --json bucket -q '[.[].bucket]|group_by(.)|map({(.[0]):length})|add // {}' 2>/dev/null || echo '{}')
+    total=$(printf '%s' "$counts" | grep -oE '[0-9]+' | awk '{a+=$1} END{print a+0}')
+    if [ "$total" -eq 0 ] && [ "$waited" -ge 60 ]; then break; fi  # no CI registered within 60s
+    if [ "$total" -gt 0 ] && ! printf '%s' "$counts" | grep -q '"pending"'; then break; fi
+    if [ "$waited" -ge "$ci_wait" ]; then counts='{"timeout":1}'; break; fi
+    sleep 20; waited=$(( waited + 20 ))
+  done
+  if printf '%s' "$counts" | grep -qE '"(fail|cancel|timeout)"'; then
+    decision=needs-human
+    gh pr comment "$branch" --body "agent-loop: CI did not pass ($counts), so this was not merged." >/dev/null
+  fi
+fi
 
 if [ "$decision" = routine ]; then
   gh pr merge "$branch" --squash --delete-branch

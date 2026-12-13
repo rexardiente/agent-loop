@@ -23,7 +23,8 @@ fp=$( { git -C "$root" rev-parse HEAD 2>/dev/null
 sid=$(printf '%s' "$input" | sed -n 's/.*"session_id" *: *"\([^"]*\)".*/\1/p')
 fails="$state/fails-${sid:-nosession}"
 
-if out=$(cd "$root" && "$verify" 2>&1); then
+limit="$(cd "$(dirname "$0")" && pwd)/run-limited.sh"
+if out=$(cd "$root" && bash "$limit" "$verify" 2>&1); then
   echo "$fp" > "$state/passed"
   rm -f "$fails"
   exit 0

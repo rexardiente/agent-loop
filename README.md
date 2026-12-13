@@ -9,7 +9,8 @@ The team's high-trust coding loop, as one Claude Code plugin: **agent writes goo
 | `hooks/verify-gate.sh` (Stop hook) | The agent can't finish while `<repo>/.claude/verify.sh` fails. Failures go back to the agent to fix. Max 3 retries per session, then it hands back to a human. Skips when nothing changed since the last pass. |
 | `agents/verifier.md` | Read-only, fresh-eyes reviewer (Sonnet). Checks the change against the task, finds bugs, and catches weakened tests. |
 | `skills/definition-of-done/` | The shared bar for "good code" and "done". |
-| `skills/ship-pr/` | The only way the agent ships. It opens the PR and **merges routine changes**. Risky ones (schema, infra, `.claude/`, `.github/`, large diffs, missing or failing checks) get a `needs-human` label and wait for you. A hook blocks direct `gh pr merge`. |
+| `skills/ship-pr/` | The only way the agent ships. It opens the PR and **merges routine changes**. If the repo has its own CI, it **waits for CI to pass** before merging (failed or stuck CI → `needs-human`). Risky ones (schema, infra, `.claude/`, `.github/`, large diffs, missing or failing checks) get a `needs-human` label and wait for you. A hook blocks direct `gh pr merge`. |
+| `hooks/run-limited.sh` | **Machine safety.** Every check run goes through it: only one run per machine at a time (parallel sessions queue), low CPU priority, worker and heap caps (`AGENT_LOOP_CPUS` = half the cores, `AGENT_LOOP_HEAP_MB` = a quarter of RAM, max 4 GB) for `verify.sh` to use. On Linux with systemd it adds hard caps of 50% CPU and 50% RAM. macOS has no per-process RAM cap, so there the worker and heap caps are what hold. |
 | `agents/scout.md` | Cheap Haiku explorer for finding code. |
 | `hooks/pkill-guard.py` | Blocks the macOS `pkill` pattern-flag footgun. |
 
@@ -34,6 +35,8 @@ To try it from a local checkout, run `/plugin marketplace add ~/Development/agen
 - `AGENT_LOOP_SKIP=1`: disable the gate for one session.
 - `AGENT_LOOP_MAX_RETRIES=5`: change the retry cap (default 3).
 - `AGENT_LOOP_MAX_FILES` / `AGENT_LOOP_MAX_LINES`: the size limits above which `ship-pr` hands a PR to a human (defaults 30 / 400).
+- `AGENT_LOOP_CI_WAIT=1800`: seconds `ship-pr` waits for the repo's CI (0 = don't wait).
+- `AGENT_LOOP_CPUS`, `AGENT_LOOP_HEAP_MB`: override the resource caps.
 - State lives in `.git/agent-loop/` (never committed).
 
 ## Update everyone
@@ -45,6 +48,7 @@ Bump `version` in `.claude-plugin/plugin.json`, then push. Teammates get the upd
 ```
 bash tests/verify-gate.test.sh
 bash tests/ship-pr.test.sh
+bash tests/run-limited.test.sh
 ```
 
 ## Measure trust, not volume

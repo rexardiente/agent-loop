@@ -3,6 +3,9 @@
 # whenever the agent tries to finish with changes. Exit non-zero on any failure.
 # Keep it fast (under a few minutes): lint, typecheck, unit tests. Slow e2e belongs in CI.
 set -euo pipefail
+# The plugin runs this under hooks/run-limited.sh, which exports AGENT_LOOP_CPUS and
+# AGENT_LOOP_HEAP_MB. Use them so tests never take every core or all the RAM.
+export NODE_OPTIONS="${NODE_OPTIONS:-} --max-old-space-size=${AGENT_LOOP_HEAP_MB:-2048}"
 npm run -s lint
 npm run -s typecheck
-npm test --silent
+npx vitest run --maxWorkers="${AGENT_LOOP_CPUS:-2}"   # jest: --maxWorkers too; pytest-xdist: -n "$AGENT_LOOP_CPUS"
