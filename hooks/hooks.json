@@ -1,5 +1,5 @@
 {
-  "description": "agent-loop: check gate on Stop; pkill and merge guards on Bash",
+  "description": "agent-loop: check gate on Stop; pkill, merge and push guards on Bash",
   "hooks": {
     "Stop": [
       {
@@ -25,6 +25,11 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/merge-guard.sh\"",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/push-guard.py\"",
             "timeout": 5
           }
         ]

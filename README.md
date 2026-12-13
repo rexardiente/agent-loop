@@ -12,6 +12,7 @@ The team's high-trust coding loop, as one Claude Code plugin: **agent writes goo
 | `skills/ship-pr/` | The only way the agent ships. It opens the PR and **merges routine changes**. If the repo has its own CI, it **waits for CI to pass** before merging (failed or stuck CI → `needs-human`). Risky ones (schema, infra, `.claude/`, `.github/`, large diffs, missing or failing checks) get a `needs-human` label and wait for you. A hook blocks direct `gh pr merge`. |
 | `hooks/run-limited.sh` | **Machine safety.** Every check run goes through it: only one run per machine at a time (parallel sessions queue), low CPU priority, worker and heap caps (`AGENT_LOOP_CPUS` = half the cores, `AGENT_LOOP_HEAP_MB` = a quarter of RAM, max 4 GB) for `verify.sh` to use. On Linux with systemd it adds hard caps of 50% CPU and 50% RAM. macOS has no per-process RAM cap, so there the worker and heap caps are what hold. |
 | `agents/scout.md` | Cheap Haiku explorer for finding code. |
+| `hooks/push-guard.py` | Blocks a direct `git push` to a protected branch (main, master, the default branch, `.claude/ship-base` and anything in `.claude/protected-branches`). Agents push feature branches and ship through `ship-pr`. |
 | `hooks/pkill-guard.py` | Blocks the macOS `pkill` pattern-flag footgun. |
 
 ## Install (each person or machine, once)
@@ -28,7 +29,24 @@ To try it from a local checkout, run `/plugin marketplace add ~/Development/agen
 1. Copy `templates/verify.sh` to `<repo>/.claude/verify.sh`, edit the commands, then `chmod +x`. **No verify.sh means no gate.** Opting in per repo is deliberate.
 2. Merge `templates/settings.json` into `<repo>/.claude/settings.json`. Anyone who clones the repo is then prompted to install the plugin.
 3. Add `templates/CLAUDE.md` to the repo's CLAUDE.md.
-4. Optional: copy `templates/risky-paths` to `<repo>/.claude/risky-paths` and edit it. Add `.claude/reviewers` (one GitHub login per line) to request reviews on risky PRs.
+4. Copy `templates/ship-base` to `<repo>/.claude/ship-base` and set the branch agents may merge into. See **Branching models** below.
+5. Optional: copy `templates/risky-paths` to `<repo>/.claude/risky-paths` and edit it. Add `.claude/reviewers` (one GitHub login per line) to request reviews on risky PRs.
+
+## Branching models
+
+`ship-pr` only auto-merges into the branch named in `.claude/ship-base`. Everything else gets a PR with the `needs-human` label.
+
+| Your setup | `.claude/ship-base` | What happens |
+|---|---|---|
+| Trunk-based (PRs into `main`, deploy from `main`) | `main` | Routine PRs merge into `main`. |
+| Git-flow (PRs into `development`, release by merging to `main`) | `development` | Routine PRs merge into `development`. The default branch (`main`) is protected automatically: PRs into it, and pushes to it, need a human. |
+| Several long-lived branches (`release/*`, `production`, `staging`) | your integration branch | List the others, globs allowed, in `.claude/protected-branches`. When that file exists it replaces the automatic default-branch protection, so list the default branch there too. |
+
+With no `.claude/ship-base`, the base is the repo's default branch. If the remote also has a `develop` or `development` branch, every PR is `needs-human` until you declare one. This stops a git-flow repo from auto-merging into its release branch by accident.
+
+`.claude/` is always risky, so an agent can't change its own target or protections without a human.
+
+Hosts: GitHub only (`gh`). Other git hosts are out of scope.
 
 ## Knobs
 
@@ -36,6 +54,7 @@ To try it from a local checkout, run `/plugin marketplace add ~/Development/agen
 - `AGENT_LOOP_MAX_RETRIES=5`: change the retry cap (default 3).
 - `AGENT_LOOP_MAX_FILES` / `AGENT_LOOP_MAX_LINES`: the size limits above which `ship-pr` hands a PR to a human (defaults 30 / 400).
 - `AGENT_LOOP_CI_WAIT=1800`: seconds `ship-pr` waits for the repo's CI (0 = don't wait). `AGENT_LOOP_CI_GRACE=90`: how long it waits for checks to appear before treating the repo as having no CI. `AGENT_LOOP_CI_POLL=20`: seconds between polls.
+- `AGENT_LOOP_MERGE_METHOD=squash`: `squash`, `merge` or `rebase`, to match what the repo allows. If GitHub refuses the merge (method not allowed, required reviews, merge queue), the PR gets `needs-human` instead.
 - `AGENT_LOOP_CPUS`, `AGENT_LOOP_HEAP_MB`: override the resource caps.
 - State lives in `.git/agent-loop/` (never committed).
 
@@ -50,6 +69,7 @@ bash tests/verify-gate.test.sh
 bash tests/ship-pr.test.sh
 bash tests/run-limited.test.sh
 bash tests/ship-pr-live.test.sh   # full ship path with a fake gh
+bash tests/push-guard.test.sh
 ```
 
 ## Measure trust, not volume

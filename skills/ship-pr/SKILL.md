@@ -6,7 +6,7 @@ description: Ship finished, committed work as a pull request. Use when a coding 
 
 Use this only after the `definition-of-done` skill is satisfied.
 
-1. Work on a branch, not the default branch. Commit everything; the script refuses a dirty tree.
+1. Work on a feature branch, not the base or a protected branch. Commit everything; the script refuses a dirty tree.
 2. Write a short PR description to a temp file: what changed, why, and how you verified it.
 3. Run:
    ```
@@ -17,6 +17,8 @@ Use this only after the `definition-of-done` skill is satisfied.
    - **routine:** the PR was merged. Give the link.
    - **needs-human:** the PR is open with the `needs-human` label. Give the link and each reason. Do not try to get around a reason, e.g. by splitting the change to slip under the size limit or editing `.claude/risky-paths`.
 
-Never run `gh pr merge` yourself; a hook blocks it.
+Never run `gh pr merge` yourself, and never push to the base or a protected branch; hooks block both.
 
-Per repo (optional): `.claude/risky-paths` lists glob patterns that always need a human (replaces the schema/infra defaults; `.claude/`, `.github/` and `CODEOWNERS` stay risky regardless). `.claude/reviewers` lists GitHub logins to request review from. Size limits: `AGENT_LOOP_MAX_FILES` (default 30), `AGENT_LOOP_MAX_LINES` (default 400).
+Per repo: `.claude/ship-base` names the only branch routine PRs merge into (the base defaults to it). `.claude/protected-branches` lists globs that never take an agent merge; without it, the default branch is protected whenever ship-base differs from it. A PR into any other base, or into a protected one, is `needs-human`.
+
+Per repo (optional): `.claude/risky-paths` lists glob patterns that always need a human (replaces the schema, infra, dependency and auth defaults; `.claude/`, `.github/`, `CODEOWNERS` and `.env*` stay risky regardless). `.claude/reviewers` lists GitHub logins to request review from. Size limits: `AGENT_LOOP_MAX_FILES` (default 30), `AGENT_LOOP_MAX_LINES` (default 400).
