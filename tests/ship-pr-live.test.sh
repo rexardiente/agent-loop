@@ -28,6 +28,7 @@ check() { [ "$2" = "$3" ] && echo "ok   $1" || { echo "FAIL $1 (want '$3', got '
 run() { # name, checks-sequence, change, expected merged?(yes/no), expected label?(yes/no)
   rm -rf "$FAKE"; mkdir -p "$FAKE"; printf '%s\n' $2 > "$FAKE/checks"
   git checkout -q main; git branch -qD feat 2>/dev/null; git checkout -q -b feat
+  git push -q origin --delete feat 2>/dev/null  # a real merge deletes it; the fake gh doesn't
   eval "$3"; git add -A; git commit -qm "$1"
   bash "$ship" --base main --title "$1" >/dev/null 2>&1; local rc=$?
   check "$1: exits 0"   "$rc" 0
@@ -38,9 +39,27 @@ run "CI registers late, then passes" '{} {} {"pending":2} {"pass":2}' "echo b >>
 run "CI fails"                       '{} {"pending":1} {"fail":1,"pass":1}' "echo c >> src/a.js" no yes
 run "repo has no CI"                 '{}' "echo d >> src/a.js" yes no
 run "risky change never merges"      '{"pass":1}' "mkdir -p infra; echo x > infra/x.tf" no yes
+# a re-ship must not wipe fix-ups someone pushed to the PR branch, even after a plain fetch
+rm -rf "$FAKE"; mkdir -p "$FAKE"; echo '{"pending":1}' > "$FAKE/checks"
+git checkout -q main; git branch -qD feat 2>/dev/null; git push -q origin --delete feat 2>/dev/null
+git checkout -q -b feat; echo y >> src/a.js; git commit -qam agent1
+AGENT_LOOP_CI_WAIT=0 bash "$ship" --base main >/dev/null 2>&1
+git clone -q "$t/origin.git" "$t/human" 2>/dev/null
+( cd "$t/human" && git checkout -q feat && echo fix >> src/a.js && git commit -qam human-fix && git push -q origin feat )
+human=$(git -C "$t/human" rev-parse HEAD)
+git fetch -q origin                      # arms a plain --force-with-lease
+git commit -q --amend -m agent1-amended  # agent rewrites without the human commit
+out=$(AGENT_LOOP_CI_WAIT=0 bash "$ship" --base main 2>&1); rc=$?
+check "reship over fix-up: refused"      "$rc" 1
+check "reship over fix-up: says why"     "$(printf '%s' "$out" | grep -c "doesn't include")" 1
+check "reship over fix-up: fix-up kept"  "$(git ls-remote "$t/origin.git" refs/heads/feat | cut -f1)" "$human"
+git rebase -q origin/feat >/dev/null 2>&1 || { git checkout -q --theirs src/a.js; git add src/a.js; GIT_EDITOR=true git rebase --continue >/dev/null 2>&1; }
+AGENT_LOOP_CI_WAIT=0 bash "$ship" --base main >/dev/null 2>&1
+check "reship after rebase: pushed"      "$(git ls-remote "$t/origin.git" refs/heads/feat | cut -f1)" "$(git rev-parse HEAD)"
+check "reship after rebase: keeps fix-up" "$(git merge-base --is-ancestor "$human" HEAD && echo yes)" yes
 # a bad merge method is refused before anything is pushed or opened
 rm -rf "$FAKE"; mkdir -p "$FAKE"; echo '{"pass":1}' > "$FAKE/checks"
-git checkout -q main; git branch -qD feat 2>/dev/null; git checkout -q -b feat; echo z >> src/a.js; git commit -qam z
+git checkout -q main; git branch -qD feat 2>/dev/null; git push -q origin --delete feat 2>/dev/null; git checkout -q -b feat; echo z >> src/a.js; git commit -qam z
 AGENT_LOOP_MERGE_METHOD=fast bash "$ship" --base main >/dev/null 2>&1; check "bad merge method: exit 64" "$?" 64
 check "bad merge method: no PR opened" "$(grep -c '^pr create' "$FAKE/calls" 2>/dev/null || echo 0)" 0
 exit $fail
