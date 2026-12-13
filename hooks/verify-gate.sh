@@ -33,6 +33,10 @@ for root in ${repos[@]+"${repos[@]}"}; do
   verify="$root/.claude/verify.sh"
   [ -e "$verify" ] || continue  # exists is enough: chmod -x must not switch the gate off
   state=$(state_dir "$root")
+  # Catch up on moves onto others' pushed work that no PostToolUse hook saw (rebaseline.py).
+  if [ -n "$sid" ] && [ "$(cat "$state/head-$sid" 2>/dev/null)" != "$(git -C "$root" rev-parse -q --verify HEAD 2>/dev/null)" ]; then
+    python3 "$(dirname "$0")/rebaseline.py" --repo "$root" --session "$sid" >/dev/null 2>&1 || true
+  fi
   fp=$(fingerprint "$root")
   # Skip when nothing changed since the last passing run (Q&A turns cost nothing), or since
   # this session started: work already sitting in a repo isn't this session's to fix.
