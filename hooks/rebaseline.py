@@ -26,8 +26,8 @@ def load(name, file):
     return mod
 
 
-pg = load("push_guard", "push-guard.py")
 tt = load("track_touched", "track-touched.py")
+pg = tt.pg  # the push-guard module track-touched already loaded
 
 
 def git(d, *args):
@@ -42,22 +42,83 @@ def fingerprint(root):
     return p.stdout.strip()
 
 
+def identities(top):
+    """Emails this git user commits as: env (GIT_COMMITTER_EMAIL, ...) and config both count."""
+    out = set()
+    for var in ("GIT_COMMITTER_IDENT", "GIT_AUTHOR_IDENT"):
+        ident = git(top, "var", var) or ""
+        if "<" in ident and ">" in ident:
+            out.add(ident[ident.index("<") + 1:ident.index(">")])
+    return out
+
+
 def own_commits(top, old, new, since):
-    """Commits in the jump that this git user committed during the session."""
-    email = git(top, "config", "user.email") or ""
+    """Did this user commit anything in the jump during the session? Unknown identity -> yes."""
+    me = identities(top)
+    if not me:
+        return True
     # Moving forward (pull): just the new commits. Jumping elsewhere (checkout a PR): the new
     # branch's history, where the time filter keeps only commits made during the session.
     forward = old and git(top, "merge-base", "--is-ancestor", old, new) is not None
     rng = f"{old}..{new}" if forward else new
-    log = git(top, "log", "--format=%ce %ct", rng, "-n", "500") or ""
+    log = git(top, "log", "--format=%ce %ae %ct", rng, "-n", "500") or ""
     for line in log.splitlines():
-        ce, _, ct = line.rpartition(" ")
-        if ce == email and ct.isdigit() and int(ct) >= since:
+        parts = line.split(" ")
+        if len(parts) == 3 and (parts[0] in me or parts[1] in me) and parts[2].isdigit() and int(parts[2]) >= since:
             return True
     return False
 
 
+def on_remote(top, new):
+    """Someone pushed this commit: a remote-tracking branch has it, or it's a tip on origin
+    (GitHub's refs/pull/N/head, for fork or merged PRs that gh fetched without a branch)."""
+    if git(top, "branch", "-r", "--contains", new):
+        return True
+    tips = git(top, "ls-remote", "origin") or ""
+    return any(line.split("\t", 1)[0] == new for line in tips.splitlines())
+
+
+def session_start(sid):
+    registry = os.environ.get("AGENT_LOOP_STATE") or os.path.join(os.environ.get("TMPDIR") or "/tmp", "agent-loop-sessions")
+    try:
+        return int(open(os.path.join(registry, f"{sid}.start")).read().strip())
+    except (OSError, ValueError):
+        return 0  # unknown session start: every commit by this user counts as the session's own
+
+
+def consider(top, sid, since):
+    """If HEAD moved onto someone else's pushed work, make it the session's starting point."""
+    gitdir = git(top, "rev-parse", "--absolute-git-dir")
+    new = git(top, "rev-parse", "-q", "--verify", "HEAD")
+    if not gitdir or not new:
+        return
+    state = os.path.join(gitdir, "agent-loop")
+    os.makedirs(state, exist_ok=True)
+    head_file = os.path.join(state, f"head-{sid}")
+    old = open(head_file).read().strip() if os.path.exists(head_file) else None
+    if old == new:
+        return
+    with open(head_file, "w") as fh:
+        fh.write(new + "\n")
+    if git(top, "status", "--porcelain") != "":
+        return  # the agent's uncommitted edits ride along: nothing to bless
+    if on_remote(top, new) and not own_commits(top, old, new, since):
+        with open(os.path.join(state, f"baseline-{sid}"), "w") as fh:
+            fh.write(fingerprint(top) + "\n")
+        try:
+            os.remove(os.path.join(state, f"fails-{sid}"))
+        except OSError:
+            pass
+
+
 def main():
+    # Catch-up mode, called by verify-gate.sh: covers moves the PostToolUse hook never saw
+    # (a command that failed after its checkout, a script, a hook timeout).
+    if len(sys.argv) == 5 and sys.argv[1] == "--repo" and sys.argv[3] == "--session":
+        top, sid = sys.argv[2], sys.argv[4]
+        if pg.opted(top):
+            consider(top, sid, session_start(sid))
+        return 0
     try:
         data = json.load(sys.stdin)
     except ValueError:
@@ -67,11 +128,7 @@ def main():
         return 0
     cwd = data.get("cwd") or os.getcwd()
     cmd = (data.get("tool_input") or {}).get("command") or ""
-    registry = os.environ.get("AGENT_LOOP_STATE") or os.path.join(os.environ.get("TMPDIR") or "/tmp", "agent-loop-sessions")
-    try:
-        since = int(open(os.path.join(registry, f"{sid}.start")).read().strip())
-    except (OSError, ValueError):
-        since = 0  # unknown session start: every commit by this user counts as the session's own
+    since = session_start(sid)
     try:
         dirs = tt.dirs_in(cmd, cwd)
     except Exception:
@@ -84,27 +141,7 @@ def main():
         if not top or top in seen or not pg.opted(top):
             continue
         seen.add(top)
-        gitdir = git(top, "rev-parse", "--absolute-git-dir")
-        new = git(top, "rev-parse", "-q", "--verify", "HEAD")
-        if not gitdir or not new:
-            continue
-        state = os.path.join(gitdir, "agent-loop")
-        os.makedirs(state, exist_ok=True)
-        head_file = os.path.join(state, f"head-{sid}")
-        old = open(head_file).read().strip() if os.path.exists(head_file) else None
-        if old == new:
-            continue
-        with open(head_file, "w") as fh:
-            fh.write(new + "\n")
-        clean = git(top, "status", "--porcelain") == ""
-        on_remote = bool(git(top, "branch", "-r", "--contains", new))
-        if clean and on_remote and not own_commits(top, old, new, since):
-            with open(os.path.join(state, f"baseline-{sid}"), "w") as fh:
-                fh.write(fingerprint(top) + "\n")
-            try:
-                os.remove(os.path.join(state, f"fails-{sid}"))
-            except OSError:
-                pass
+        consider(top, sid, since)
     return 0
 
 
