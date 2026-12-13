@@ -25,7 +25,10 @@ def chain(stdin_text):
 def main():
     updates = sys.stdin.read()
     if os.environ.get("CLAUDECODE") == "1":
-        spec = importlib.util.spec_from_file_location("push_guard", os.path.join(here, "agent-loop-push-guard.py"))
+        path = os.path.join(here, "agent-loop-push-guard.py")  # installed copy
+        if not os.path.exists(path):
+            path = os.path.join(here, "push-guard.py")  # run straight from the plugin
+        spec = importlib.util.spec_from_file_location("push_guard", path)
         guard = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(guard)
         prot = guard.protected(os.getcwd())

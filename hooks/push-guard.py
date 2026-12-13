@@ -21,7 +21,12 @@ WRAPPERS = {"env", "command", "builtin", "exec", "nohup", "time", "nice", "ionic
 GH_API_VALUE_OPTS = {"-X", "--method", "-H", "--header", "-f", "--raw-field", "-F", "--field",
                      "--input", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "-p", "--preview"}
 # Ways to switch off the git pre-push hook (scripts/install-git-hook.sh), which only acts when CLAUDECODE=1.
-HOOK_TAMPER = re.compile(r"\bunset\s+(\w+\s+)*CLAUDECODE\b|\bCLAUDECODE=|-u\s*CLAUDECODE\b|--unset[= ]CLAUDECODE\b")
+HOOK_TAMPER = re.compile(
+    r"\bunset\s+(\w+\s+)*CLAUDECODE\b|-u\s*CLAUDECODE\b|--unset[= ]CLAUDECODE\b"
+    # an assignment at the start of a command (FOO=1 CLAUDECODE=0 x, export/env CLAUDECODE=), not `grep CLAUDECODE=1`
+    r"|(?:^|[;&|(\n])\s*(?:(?:export|env|declare|typeset|local|readonly)\s+(?:-\w+\s+)*)?(?:\w+=\S*\s+)*CLAUDECODE=")
+# Ways to switch the hook off for good: hooks dir config (git config, GIT_CONFIG_* env), or the hook file itself.
+HOOKS_OFF = re.compile(r"core\.hookspath|hooks/pre-push\b|install-git-hook\.sh\b.*--uninstall", re.I)
 GRAPHQL_WRITES = re.compile(r"\b(mergePullRequest|enablePullRequestAutoMerge|updateRefs?|createCommitOnBranch|mergeBranch)\b")
 PUSH_VALUE_OPTS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
 DYNAMIC = "dynamic"
@@ -174,6 +179,8 @@ def gh_api_write(args, prot):
 def check(cmd, cwd):
     if HOOK_TAMPER.search(cmd):
         return "changes CLAUDECODE, which the git pre-push hook relies on"
+    if HOOKS_OFF.search(cmd):
+        return "touches the git pre-push hook or core.hooksPath; ask a person to change it"
     d = cwd
     for seg in segments(cmd):
         seg, fed = unwrap(seg)
