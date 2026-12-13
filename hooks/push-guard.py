@@ -20,6 +20,8 @@ WRAPPERS = {"env", "command", "builtin", "exec", "nohup", "time", "nice", "ionic
             "stdbuf", "timeout", "xargs", "caffeinate", "chronic", "unbuffer"}
 GH_API_VALUE_OPTS = {"-X", "--method", "-H", "--header", "-f", "--raw-field", "-F", "--field",
                      "--input", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "-p", "--preview"}
+# Ways to switch off the git pre-push hook (scripts/install-git-hook.sh), which only acts when CLAUDECODE=1.
+HOOK_TAMPER = re.compile(r"\bunset\s+(\w+\s+)*CLAUDECODE\b|\bCLAUDECODE=|-u\s*CLAUDECODE\b|--unset[= ]CLAUDECODE\b")
 GRAPHQL_WRITES = re.compile(r"\b(mergePullRequest|enablePullRequestAutoMerge|updateRefs?|createCommitOnBranch|mergeBranch)\b")
 PUSH_VALUE_OPTS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
 DYNAMIC = "dynamic"
@@ -170,6 +172,8 @@ def gh_api_write(args, prot):
 
 
 def check(cmd, cwd):
+    if HOOK_TAMPER.search(cmd):
+        return "changes CLAUDECODE, which the git pre-push hook relies on"
     d = cwd
     for seg in segments(cmd):
         seg, fed = unwrap(seg)
@@ -197,11 +201,15 @@ def check(cmd, cwd):
                 gd = os.path.join(d, os.path.expanduser(seg[j + 1]))
                 j += 2
             elif seg[j] in GIT_VALUE_OPTS:
+                if seg[j] == "-c" and j + 1 < len(seg) and seg[j + 1].lower().startswith("core.hookspath"):
+                    return "overrides core.hooksPath, which switches off the git pre-push hook"
                 j += 2
             else:
                 j += 1
         if j >= len(seg) or seg[j] != "push":
             continue
+        if "--no-verify" in seg[j + 1:]:
+            return "skips git hooks (--no-verify)"
         targets = push_targets(seg[j + 1:], gd)
         if targets is None:
             return "pushes every branch (--all/--mirror)"
