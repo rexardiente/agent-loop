@@ -57,4 +57,21 @@ check "symlinked repo: named by its link"      "$(grep -c 'via-link/.claude/veri
 mkdir -p "$ws/opted/sub"; ln -s "$ws/opted/sub" "$ws/sub-link"; rm "$ext/linked/broken"
 check "link into a repo's subfolder skipped"   "$(wsrun s2; grep -c sub-link "$ws/notes/err")" "0
 0"
+# a workspace root that is itself a repo, with repos symlinked in (the niksen layout)
+rw=$(mktemp -d); trap 'rm -rf "$t" "$ws" "$ext" "$rw"' EXIT
+git init -q "$rw"; git -C "$rw" commit -q --allow-empty -m init; ln -s "$ext/linked" "$rw/linked"; mkdir "$rw/docs"
+rwrun() { printf '{"session_id":"%s"}' "$1" | CLAUDE_PROJECT_DIR="$rw" bash "$gate" 2>"$ws/notes/err" >/dev/null; echo $?; }
+touch "$ext/linked/broken"
+check "repo root + linked repo: failing -> block" "$(rwrun r1)" 2
+check "repo root + linked repo: named by link"    "$(grep -c 'linked/.claude/verify.sh failed' "$ws/notes/err")" 1
+rm "$ext/linked/broken"
+# work already in a repo when the session started isn't this session's to fix
+base_=$(cd "$(dirname "$gate")" && pwd)/session-baseline.sh
+touch "$ext/linked/broken"
+printf '{"session_id":"b1"}' | CLAUDE_PROJECT_DIR="$rw" bash "$base_"
+check "baseline: pre-existing failure not held"    "$(rwrun b1)" 0
+echo more > "$ext/linked/new.txt"
+check "baseline: session changes it -> checked"    "$(rwrun b1)" 2
+check "baseline: other sessions still checked"     "$(rwrun b2)" 2
+rm -f "$ext/linked/broken" "$ext/linked/new.txt"
 exit $fail
