@@ -34,7 +34,9 @@ SWITCH = "AGENT_LOOP_ALLOW_MERGE"
 ALLOW_SETUP = os.environ.get("AGENT_LOOP_ALLOW_SETUP") == "1"
 SWITCHES = (SWITCH, "AGENT_LOOP_ALLOW_SETUP")
 SETUP_NAMES = r"(?:verify\.sh|risky-paths|ship-base|size-limits|protected-branches|worktree-setup\.sh|reviewers)"
-SETUP_MENTION = re.compile(r"\.claude/" + SETUP_NAMES + r"\b|agent-loop/setup\b")
+# A setup file, the marker, or the .claude folder itself (rm -rf .claude, .claude/*), but not
+# a path inside it such as .claude/worktrees/x.
+SETUP_MENTION = re.compile(r"\.claude/" + SETUP_NAMES + r"\b|agent-loop/setup\b|\.claude/?(?![\w/.-])")
 # A command that mentions a setup file and would delete, move, overwrite or loosen it. Running or
 # reading verify.sh (bash .claude/verify.sh 2>&1 | tail) stays allowed.
 SETUP_WRITE = re.compile(
@@ -92,8 +94,10 @@ def setup_change(tool_input, cwd, root):
                 return f"edits {path}"
         return None
     cmd = tool_input.get("command") or ""
+    # Judged per command segment, so `bash .claude/verify.sh 2>&1 | tee log` stays allowed.
     hit = ("deletes git-ignored files, agent-loop's local setup among them" if CLEAN_IGNORED.search(cmd) else
-           "changes agent-loop's local setup files" if SETUP_MENTION.search(cmd) and SETUP_WRITE.search(cmd) else None)
+           "changes agent-loop's local setup files"
+           if any(SETUP_MENTION.search(s) and SETUP_WRITE.search(s) for s in re.split(r"[;&|\n]+|\$\(", cmd)) else None)
     return hit if hit and locked(cwd, root) else None
 
 

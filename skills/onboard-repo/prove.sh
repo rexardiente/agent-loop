@@ -43,12 +43,22 @@ if [ "$globs_only" = 1 ]; then [ "$bad" = 0 ] && echo "RESULT proven" || echo "R
 tmp=$(mktemp -d); wt="$tmp/wt"
 cleanup() { git -C "$root" worktree remove --force "$wt" >/dev/null 2>&1; git -C "$root" worktree prune; rm -rf "$tmp"; }
 trap cleanup EXIT
-git -C "$root" worktree add -q --detach "$wt" HEAD || exit 3
-# The new setup is usually uncommitted: copy it in and commit it, so the tree starts clean.
-mkdir -p "$wt/.claude"
-(cd "$root/.claude" && tar cf - --exclude worktrees --exclude settings.local.json .) | (cd "$wt/.claude" && tar xf -)
+# Prove the default branch, not whatever branch the main checkout happens to be on.
+start=$(git -C "$root" rev-parse -q --verify origin/HEAD || git -C "$root" rev-parse HEAD)
+git -C "$root" worktree add -q --detach "$wt" "$start" || exit 3
+say INFO "proving $(git -C "$root" rev-parse --abbrev-ref origin/HEAD 2>/dev/null || echo HEAD) at ${start:0:8}"
 g() { git -C "$wt" -c user.name=agent-loop -c user.email=agent-loop@localhost "$@"; }
-g add -A .claude 2>/dev/null && { g diff --cached --quiet || g commit -q --no-verify -m "agent-loop setup under test"; }
+if git -C "$root" check-ignore -q --no-index .claude/verify.sh; then
+  # Local-only setup: leave the worktree without it, so the scripts run from the main checkout
+  # exactly as the gate will run them there.
+  say INFO "local-only setup: running the main checkout's scripts from the worktree, as the gate does"
+else
+  # The new setup is usually uncommitted: copy it in and commit it, so the tree starts clean.
+  mkdir -p "$wt/.claude"
+  (cd "$root/.claude" && tar cf - --exclude worktrees --exclude settings.local.json .) | (cd "$wt/.claude" && tar xf -)
+  g add -A .claude 2>/dev/null && { g diff --cached --quiet || g commit -q --no-verify -m "agent-loop setup under test"; }
+fi
+vs=$(setup_file "$wt" verify.sh) ws=$(setup_file "$wt" worktree-setup.sh)
 
 timed() { # label cmd... -> runs throttled like the gate; sets $out, $secs; returns the command's status
   local t0=$(date +%s) rc
@@ -57,8 +67,8 @@ timed() { # label cmd... -> runs throttled like the gate; sets $out, $secs; retu
 }
 
 # 2. Worktree setup (parallel sessions start from a bare checkout).
-if [ -f "$wt/.claude/worktree-setup.sh" ]; then
-  if timed bash .claude/worktree-setup.sh; then say PASS "worktree setup ran in ${secs}s"
+if [ -f "$ws" ]; then
+  if timed bash "$ws"; then say PASS "worktree setup ran in ${secs}s"
   else say FAIL "worktree setup failed after ${secs}s:"; printf '%s\n' "$out" | tail -n 30; exit 3; fi
 else
   say INFO "no .claude/worktree-setup.sh; the checks run in a bare worktree"
@@ -66,7 +76,7 @@ fi
 
 # 3. The checks pass on the current code and change no files.
 before=$(git -C "$wt" status --porcelain)
-if timed bash .claude/verify.sh; then say PASS "checks pass on the current code in ${secs}s"
+if timed bash "$vs"; then say PASS "checks pass on the current code in ${secs}s"
 else
   say FAIL "checks already fail on the current code (${secs}s), so the gate would block every session:"
   printf '%s\n' "$out" | tail -n 40; exit 3
@@ -83,7 +93,7 @@ for spec in ${probes[@]+"${probes[@]}"}; do
   [ -d "$dir" ] || { say FAIL "probe $name: no such directory $dir"; continue; }
   (cd "$dir" && tar cf - .) | (cd "$wt" && tar xf -)
   g add -A && g commit -q --no-verify -m "probe $name"
-  if timed bash .claude/verify.sh; then say FAIL "probe $name was NOT caught: the checks passed with it planted"
+  if timed bash "$vs"; then say FAIL "probe $name was NOT caught: the checks passed with it planted"
   else say PASS "probe $name caught in ${secs}s: $(printf '%s\n' "$out" | grep -m1 -iE 'error|fail|✗|×' | cut -c1-160)"; fi
   g reset -q --hard HEAD~1; g clean -qfd
 done
