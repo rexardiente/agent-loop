@@ -52,7 +52,7 @@ Templates are in `${CLAUDE_SKILL_DIR}/../../templates`. Write into the repo's ow
   - **code that runs with special power**: app entry points and bootstrap (`main.ts`, app or env config), audit logging, CLIs and admin scripts, debug endpoints. Open the entry points to find these; folder names alone miss them.
 
   In observe mode, put `**` first with a comment saying that removing it allows routine merges.
-- **`size-limits`**, from `pr_sizes`: `files=` the p80, at least 30 and at most 100; `lines=` the p80, at least 400 and at most 1500. Without PR history, leave the file out (the defaults are 30 and 400).
+- **`size-limits`**, from `pr_sizes`: `files=` the p80, at least 30 and at most 100; `lines=` the p80, at least 400 and at most 1500. Without PR history, leave the file out (the defaults are 30 and 400). The p80 comes mostly from people's PRs. Any limit above 30 or 400 lets bigger agent PRs merge without review, so list it under "Decided" as a loosening of review.
 - **`worktree-setup.sh`**: install dependencies with the lockfile frozen, copy the `env_files` from `$AGENT_LOOP_MAIN_CHECKOUT`, and run codegen (for example `prisma generate`).
 - **`settings.json`**: merge the template's `extraKnownMarketplaces` and `enabledPlugins` keys into the existing file. Never drop keys that are already there.
 - **The repo's `CLAUDE.md`**: append the template's Verification section if it is missing. Only do this if the repo tracks `CLAUDE.md` itself.
@@ -60,6 +60,10 @@ Templates are in `${CLAUDE_SKILL_DIR}/../../templates`. Write into the repo's ow
 Touch nothing outside the target repo. Never edit a workspace `CLAUDE.md` or `.memory/`.
 
 ## 5. Prove it
+
+Write the files and run the proof **in the same turn**, with no stop in between. Once `.claude/verify.sh` exists, the repo counts as opted in. At your next stop the gate runs your draft in the main checkout.
+
+If the gate fires during onboarding, it is reporting on your draft setup. **It never permits editing the app's code.**
 
 Write two probes in the scratchpad. Each probe is a folder that mirrors repo paths:
 
@@ -79,8 +83,11 @@ In a throwaway worktree it checks four things:
 
 It also checks that every risky path matches real files. The main checkout is never touched.
 
+A probe counts as caught only if the error line it prints names the probe's file or the error you planted. A failure for some other reason (a missing tool, a setup error) proves nothing.
+
 - **Exit 1:** fix the setup and run the proof again. Never weaken a check or a probe to get a pass.
 - **Exit 3** (the checks already fail on the current code): stop. Tell the person what fails. Don't ship a gate that would block every session. Offer to fix the code first.
+- **Not proven and you're stopping** (exit 3, or giving up on exit 1): move the files you wrote out of the repo into the scratchpad before the turn ends, and list them in the report. A red draft left in `.claude/` blocks every later session in this repo.
 
 ## 6. Ship
 
