@@ -103,25 +103,19 @@ else
             '**/auth/**' '**/*guard*' '**/security/**' '**/permissions/**')
 fi
 
-matches() { # bash [[ == ]] lets * cross "/"; also try "**/x" as plain "x" so root files match
-  local f=$1 p=$2
-  [[ $f == $p ]] && return 0
-  [[ $p == '**/'* && $f == ${p#'**/'} ]] && return 0
-  return 1
-}
+. "$(cd "$(dirname "$0")/../../hooks" && pwd)/repos.sh"
 while IFS= read -r f; do
   for p in "${patterns[@]}"; do
-    if matches "$f" "$p"; then reasons+=("touches $f ($p)"); break; fi
+    if path_matches "$f" "$p"; then reasons+=("touches $f ($p)"); break; fi
   done
 done <<< "$files"
 
 nfiles=$(printf '%s\n' "$files" | wc -l | tr -d ' ')
 nlines=$(git diff --numstat "$range" | awk '{a+=($1=="-"?0:$1)+($2=="-"?0:$2)} END{print a+0}')
-max_files=${AGENT_LOOP_MAX_FILES:-30} max_lines=${AGENT_LOOP_MAX_LINES:-400}
+max_files=$(size_limit "$root" files) max_lines=$(size_limit "$root" lines)
 [ "$nfiles" -le "$max_files" ] || reasons+=("$nfiles files changed (limit $max_files)")
 [ "$nlines" -le "$max_lines" ] || reasons+=("$nlines lines changed (limit $max_lines)")
 
-. "$(cd "$(dirname "$0")/../../hooks" && pwd)/repos.sh"
 if ! setup_out=$(ensure_setup "$root" 2>&1); then
   reasons+=("worktree setup (.claude/worktree-setup.sh) failed")
   verify="not run (setup failed)"
