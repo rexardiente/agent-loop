@@ -183,4 +183,26 @@ git -C "$gf/w" add -A; git -C "$gf/w" commit -qm optin; git -C "$gf/w" push -q o
 git -C "$gf/w" checkout -q main; git -C "$gf/w" remote set-head origin main; git -C "$gf/w" fetch -q
 block 'git push origin main'                                          "$gf/w"   # verify.sh only on origin/development
 rm -rf "$gf"
+cd "$t/w"
+# Merge switch: only a person turns it on, by starting the session with it set.
+gm() { # command [env value] -> guard exit, cwd = the opted-in repo
+  CMD=$1 python3 -c 'import json,os; print(json.dumps({"tool_input":{"command":os.environ["CMD"]},"cwd":os.getcwd()}))' \
+    | AGENT_LOOP_ALLOW_MERGE=${2:-} python3 "$guard" 2>/dev/null; echo $?
+}
+ge() { # tool_input json -> guard exit
+  printf '%s' "$1" | python3 -c 'import json,sys; print(json.dumps({"tool_name":"Edit","tool_input":json.load(sys.stdin),"cwd":"/"}))' \
+    | python3 "$guard" 2>/dev/null; echo $?
+}
+check "switch off: gh pr merge blocked"            "$(gm 'gh pr merge 12 --squash')" 2
+check "switch on: gh pr merge allowed"             "$(gm 'gh pr merge 12 --squash' 1)" 0
+check "switch = 0: still blocked"                  "$(gm 'gh pr merge 12' 0)" 2
+check "switch on: push to main still blocked"      "$(gm 'git push origin main' 1)" 2
+check "switch on: gh api merge still blocked"      "$(gm 'gh api -X PUT repos/o/r/pulls/12/merge' 1)" 2
+check "agent sets it inline: blocked"              "$(gm 'AGENT_LOOP_ALLOW_MERGE=1 gh pr merge 12')" 2
+check "agent exports it: blocked"                  "$(gm 'export AGENT_LOOP_ALLOW_MERGE=1')" 2
+check "agent writes it via echo: blocked"          "$(gm 'echo AGENT_LOOP_ALLOW_MERGE >> .claude/settings.local.json')" 2
+check "agent edits it into settings: blocked"      "$(ge '{"file_path":"/x/.claude/settings.local.json","old_string":"{","new_string":"{\"env\":{\"AGENT_LOOP_ALLOW_MERGE\":\"1\"},"}')" 2
+check "ordinary edit: allowed"                     "$(ge '{"file_path":"/x/a.ts","old_string":"a","new_string":"b"}')" 0
+msg=$(CMD='gh pr merge 12' python3 -c 'import json,os; print(json.dumps({"tool_input":{"command":os.environ["CMD"]},"cwd":os.getcwd()}))' | python3 "$guard" 2>&1 >/dev/null)
+check "block message tells the person how"         "$(echo "$msg" | grep -c 'AGENT_LOOP_ALLOW_MERGE=1')" 1
 exit $fail
