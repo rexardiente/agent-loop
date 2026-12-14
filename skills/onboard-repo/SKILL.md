@@ -48,6 +48,8 @@ Templates are in `${CLAUDE_SKILL_DIR}/../../templates`. Write into the repo's ow
   - the template defaults that exist in this repo
   - the sensitive folders, hotfix hot spots and paths named by hard rules
   - deploy files, lockfiles and manifests
+  - **the files that configure the checks**: lint, typecheck and test-runner configs, `tsconfig*`, `turbo.json`, shared config packages. Changing one can weaken the gate, so it must never auto-merge.
+  - **code that runs with special power**: app entry points and bootstrap (`main.ts`, app or env config), audit logging, CLIs and admin scripts, debug endpoints. Open the entry points to find these; folder names alone miss them.
 
   In observe mode, put `**` first with a comment saying that removing it allows routine merges.
 - **`size-limits`**, from `pr_sizes`: `files=` the p80, at least 30 and at most 100; `lines=` the p80, at least 400 and at most 1500. Without PR history, leave the file out (the defaults are 30 and 400).
