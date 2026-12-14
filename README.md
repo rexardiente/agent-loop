@@ -97,7 +97,7 @@ Hosts: GitHub only (`gh`). Other git hosts are out of scope.
 ## Knobs
 
 - `AGENT_LOOP_SKIP=1`: disable the gate for one session.
-- `AGENT_LOOP_ALLOW_MERGE=1 claude`: let the agent merge PRs in that one session, `needs-human` ones included, when you tell it to. Set it only when starting Claude yourself: the guard blocks any agent command or edit that mentions it. Pushes to protected branches stay blocked.
+- `AGENT_LOOP_ALLOW_MERGE=1 claude`: let the agent merge PRs in that one session, `needs-human` ones included, when you tell it to (the skills tell the agent to wait for your word; the guard itself then allows any merge). Set it only when starting Claude yourself: the guard blocks any agent command or edit that mentions it. Pushes to protected branches stay blocked.
 - `AGENT_LOOP_MAX_RETRIES=5`: change the retry cap (default 3).
 - `AGENT_LOOP_MAX_FILES` / `AGENT_LOOP_MAX_LINES`: the size limits above which `ship-pr` hands a PR to a human (defaults 30 / 400).
 - `AGENT_LOOP_CI_WAIT=1800`: seconds `ship-pr` waits for the repo's CI (0 = don't wait). `AGENT_LOOP_CI_GRACE=90`: how long it waits for checks to appear before treating the repo as having no CI. `AGENT_LOOP_CI_POLL=20`: seconds between polls.
