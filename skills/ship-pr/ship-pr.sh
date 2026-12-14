@@ -27,12 +27,13 @@ root=$(git rev-parse --show-toplevel 2>/dev/null) || {
   exit 1; }
 cd "$root"
 branch=$(git rev-parse --abbrev-ref HEAD)
+. "$(cd "$(dirname "$0")/../../hooks" && pwd)/repos.sh"
 lines() { [ -f "$1" ] && grep -vE '^[[:space:]]*(#|$)' "$1" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' || true; }
 
 # Which branch may agents merge into? Declared in .claude/ship-base (e.g. "development" in a
 # git-flow repo, "main" in a trunk-based one). .claude/** is always risky, so an agent can't
 # change it without a human.
-ship_base=$(lines .claude/ship-base | head -n 1)
+ship_base=$(lines "$(setup_file "$root" ship-base)" | head -n 1)
 default=$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##' || true)
 [ -n "$default" ] || default=$(gh repo view --json defaultBranchRef -q .defaultBranchRef.name 2>/dev/null || true)
 [ -n "$base" ] || base=${ship_base:-$default}
@@ -41,8 +42,8 @@ default=$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null | sed
 # Protected branches never take an agent merge. Listed globs win; otherwise, when ship-base
 # differs from the default branch (git-flow), the default branch is the protected one.
 protected=()
-if [ -f .claude/protected-branches ]; then
-  while IFS= read -r p; do protected+=("$p"); done < <(lines .claude/protected-branches)
+if [ -f "$(setup_file "$root" protected-branches)" ]; then
+  while IFS= read -r p; do protected+=("$p"); done < <(lines "$(setup_file "$root" protected-branches)")
 elif [ -n "$ship_base" ] && [ -n "$default" ] && [ "$ship_base" != "$default" ]; then
   protected=("$default")
 fi
@@ -86,9 +87,9 @@ fi
 # Always risky: the safeguards themselves and secrets. The rest are defaults a repo's own
 # .claude/risky-paths replaces.
 always=('.claude/**' '.github/**' 'CODEOWNERS' '**/CODEOWNERS' '.env*' '**/.env*')
-if [ -f .claude/risky-paths ]; then
+if [ -f "$(setup_file "$root" risky-paths)" ]; then
   patterns=("${always[@]}")
-  while IFS= read -r p; do patterns+=("$p"); done < <(lines .claude/risky-paths)
+  while IFS= read -r p; do patterns+=("$p"); done < <(lines "$(setup_file "$root" risky-paths)")
 else
   patterns=("${always[@]}"
             # schema and data
@@ -103,7 +104,6 @@ else
             '**/auth/**' '**/*guard*' '**/security/**' '**/permissions/**')
 fi
 
-. "$(cd "$(dirname "$0")/../../hooks" && pwd)/repos.sh"
 while IFS= read -r f; do
   for p in "${patterns[@]}"; do
     if path_matches "$f" "$p"; then reasons+=("touches $f ($p)"); break; fi
@@ -120,10 +120,10 @@ if ! setup_out=$(ensure_setup "$root" 2>&1); then
   reasons+=("worktree setup (.claude/worktree-setup.sh) failed")
   verify="not run (setup failed)"
   printf '%s\n' "$setup_out" | tail -n 40 >&2
-elif [ ! -x .claude/verify.sh ]; then
+elif vf=$(setup_file "$root" verify.sh); [ ! -x "$vf" ]; then
   reasons+=("repo has no .claude/verify.sh, so nothing verified it")
   verify="none"
-elif out=$(bash "$(cd "$(dirname "$0")/../../hooks" && pwd)/run-limited.sh" .claude/verify.sh 2>&1); then
+elif out=$(bash "$(cd "$(dirname "$0")/../../hooks" && pwd)/run-limited.sh" "$vf" 2>&1); then
   verify="passed"
 else
   reasons+=(".claude/verify.sh failed")
@@ -204,10 +204,10 @@ if [ "$decision" = routine ]; then
 else
   gh label create needs-human --color D93F0B --description "agent-loop: a person must review" >/dev/null 2>&1 || true
   gh pr edit "$branch" --add-label needs-human >/dev/null
-  if [ -f .claude/reviewers ]; then
+  if [ -f "$(setup_file "$root" reviewers)" ]; then
     while IFS= read -r r; do
       [ -n "$r" ] && gh pr edit "$branch" --add-reviewer "$r" >/dev/null 2>&1 || true
-    done < <(grep -vE '^[[:space:]]*(#|$)' .claude/reviewers || true)
+    done < <(grep -vE '^[[:space:]]*(#|$)' "$(setup_file "$root" reviewers)" || true)
   fi
   echo "ship-pr: needs a human, not merged: $url"
 fi

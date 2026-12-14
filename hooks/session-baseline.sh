@@ -12,7 +12,14 @@ base=${CLAUDE_PROJECT_DIR:-$(field cwd)}; base=${base:-$(pwd)}
 own=$(git -C "$base" rev-parse --show-toplevel 2>/dev/null || true)
 warn=
 while IFS= read -r root; do
-  [ -e "$root/.claude/verify.sh" ] || continue
+  # A registered local setup (onboard-repo) that lost files, e.g. to git clean -X: say so, since
+  # nothing else would notice the protection is gone.
+  if [ -f "$(setup_marker "$root")" ]; then
+    missing=$(while IFS= read -r f; do [ -n "$f" ] && [ ! -e "$(setup_file "$root" "$f")" ] && printf '%s ' ".claude/$f"; done < "$(setup_marker "$root")")
+    [ -n "$missing" ] && warn="${warn:+$warn
+}agent-loop: $(basename "$root") was set up for agent-loop on this machine, but ${missing% } is missing, so its checks no longer run. Restore it (rerun the onboard-repo skill) before working there."
+  fi
+  [ -e "$(setup_file "$root" verify.sh)" ] || continue
   exclude_worktrees "$root"
   state=$(state_dir "$root")
   # Another session active in this same checkout in the last 30 minutes? (its baseline or
@@ -25,7 +32,8 @@ while IFS= read -r root; do
                id=${f#touched-}; [ "$id" = "$sid" ] && continue          # never itself (resume, compaction)
                [ -n "$(find "$f" -mmin -30 2>/dev/null)" ] && echo "${id:0:8}"
              done | sort -u | tr '\n' ' ')
-    [ -n "$others" ] && warn="agent-loop: another Claude Code session (${others% }) worked in this checkout in the last 30 minutes. Two sessions in one checkout see each other's half-done changes and can block each other's checks. Start this task in its own worktree instead: cd <repo> && claude -w <task-name>"
+    [ -n "$others" ] && warn="${warn:+$warn
+}agent-loop: another Claude Code session (${others% }) worked in this checkout in the last 30 minutes. Two sessions in one checkout see each other's half-done changes and can block each other's checks. Start this task in its own worktree instead: cd <repo> && claude -w <task-name>"
   fi
   # Once per session: SessionStart also fires on resume and after compaction, and a later
   # write would bless whatever the agent had broken by then.

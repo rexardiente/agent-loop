@@ -30,7 +30,7 @@ own=$(git -C "$base" rev-parse --show-toplevel 2>/dev/null || true)
 
 blocked=0 exhausted=() report=
 for root in ${repos[@]+"${repos[@]}"}; do
-  verify="$root/.claude/verify.sh"
+  verify=$(setup_file "$root" verify.sh)
   [ -e "$verify" ] || continue  # exists is enough: chmod -x must not switch the gate off
   state=$(state_dir "$root")
   # Catch up on moves onto others' pushed work that no PostToolUse hook saw (rebaseline.py).

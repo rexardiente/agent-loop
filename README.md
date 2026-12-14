@@ -99,6 +99,7 @@ Hosts: GitHub only (`gh`). Other git hosts are out of scope.
 ## Knobs
 
 - `AGENT_LOOP_SKIP=1`: disable the gate for one session.
+- `AGENT_LOOP_ALLOW_SETUP=1 claude`: let the agent change a **local-only** setup (a repo whose `.gitignore` keeps `.claude/` out of git, registered by the onboard-repo skill). Without it, agents can't edit, delete or `git clean -X` those files. Set it like `AGENT_LOOP_ALLOW_MERGE`.
 - `AGENT_LOOP_ALLOW_MERGE=1 claude`: let the agent merge PRs in that one session, `needs-human` ones included, when you tell it to (the skills tell the agent to wait for your word; the guard itself then allows any merge). Set it only when starting Claude yourself: the guard blocks any agent command or edit that mentions it. Pushes to protected branches stay blocked. In VS Code there is no launch command, so add `"env": {"AGENT_LOOP_ALLOW_MERGE": "1"}` to the folder's `.claude/settings.local.json` yourself, and restart the session: it then stays on for every session in that folder until you remove it.
 - `AGENT_LOOP_MAX_RETRIES=5`: change the retry cap (default 3).
 - `AGENT_LOOP_MAX_FILES` / `AGENT_LOOP_MAX_LINES`: the size limits above which `ship-pr` hands a PR to a human. Per repo: `.claude/size-limits` with `files=N` and `lines=N` lines; the env wins; defaults 30 / 400.
