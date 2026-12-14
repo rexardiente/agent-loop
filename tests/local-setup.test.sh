@@ -50,8 +50,27 @@ check "editing the marker blocked"       "$(g "$(c 'rm .git/agent-loop/setup')")
 check "running checks allowed"          "$(g "$(c 'bash .claude/verify.sh 2>&1 | tail -5')")" 0
 check "reading allowed"                  "$(g "$(c 'cat .claude/risky-paths')")" 0
 check "ordinary edit allowed"            "$(g "{\"file_path\":\"$t/r/src/a.js\",\"old_string\":\"a\",\"new_string\":\"b\"}")" 0
+check "rm -rf .claude blocked"           "$(g "$(c 'rm -rf .claude')")" 2
+check "mv .claude away blocked"          "$(g "$(c 'mv .claude /tmp/x')")" 2
+check "rm .claude/* blocked"             "$(g "$(c 'rm -f .claude/*')")" 2
+check "rm a worktree folder allowed"     "$(g "$(c 'rm -rf .claude/worktrees/foo')")" 0
+check "checks piped to tee allowed"      "$(g "$(c 'bash .claude/verify.sh 2>&1 | tee out.log')")" 0
+check "checks then checkout allowed"     "$(g "$(c 'bash .claude/verify.sh && git checkout main')")" 0
 check "agent naming the switch blocked"  "$(g "$(c 'AGENT_LOOP_ALLOW_SETUP=1 rm .claude/verify.sh')")" 2
 check "person's switch allows it"        "$(g "$(c 'rm .claude/risky-paths')" "$t/r" AGENT_LOOP_ALLOW_SETUP=1)" 0
+
+# The proof runs the main checkout's scripts from the worktree, like the gate: a verify.sh that
+# finds the repo from its own path checks the main checkout and misses the probe.
+cp .claude/verify.sh "$t/good-verify"
+printf '#!/bin/sh\ncd "$(dirname "$0")/.." && ! grep -rq BROKEN src\n' > .claude/verify.sh
+out=$(AGENT_LOOP_ALLOW_SETUP=1 bash "$prove" --probe bad="$t/p" . 2>&1)
+check "self-locating verify.sh: NOT caught" "$(echo "$out" | grep -c 'probe bad was NOT caught')" 1
+cp "$t/good-verify" .claude/verify.sh
+# The proof checks the default branch, not the feature branch the main checkout is on.
+git checkout -q -b wip; echo BROKEN > src/wip.js; git add -A; git commit -qm wip
+out=$(bash "$prove" --probe bad="$t/p" . 2>&1); rc=$?
+check "proves origin/HEAD, not the branch"  "$rc" 0
+git checkout -q main
 
 # Deleted anyway (by a person or a cleanup): guards stay on, session start warns
 rm .claude/verify.sh
