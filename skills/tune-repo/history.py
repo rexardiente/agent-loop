@@ -91,9 +91,11 @@ def agent_prs(root, since):
         block = body[body.index("### agent-loop"):]
         decision = (re.search(r"Decision: \*\*(\S+)\*\*", block) or [None, "unknown"])[1]
         reasons = sorted({reason_key(r) for r in re.findall(r"^- Needs a human: (.+)$", block, re.M)})
-        # Commits pushed after the PR opened: a person's (or the agent's) fix-ups.
+        # Commits written after the PR opened: a person's fix-ups, or the agent's own follow-ups (same
+        # identity, so not told apart). Author date, because ship-pr's rebase resets the commit date.
         later = sum(1 for c in pr.get("commits") or []
-                    if datetime.fromisoformat(c["committedDate"].replace("Z", "+00:00")).timestamp() > created.timestamp() + 60)
+                    if datetime.fromisoformat((c.get("authoredDate") or c["committedDate"]).replace("Z", "+00:00")).timestamp()
+                    > created.timestamp() + 60)
         out.append({"number": pr["number"], "url": pr["url"], "state": pr["state"], "decision": decision,
                     "reasons": reasons, "changed_after_opening": later})
     return out, None
