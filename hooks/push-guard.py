@@ -26,6 +26,10 @@ HOOK_TAMPER = re.compile(
     # an assignment at the start of a command (FOO=1 CLAUDECODE=0 x, export/env CLAUDECODE=), not `grep CLAUDECODE=1`
     r"|(?:^|[;&|(\n])\s*(?:(?:export|env|declare|typeset|local|readonly)\s+(?:-\w+\s+)*)?(?:\w+=\S*\s+)*CLAUDECODE=")
 # Ways to switch the hook off for good: hooks dir config (git config, GIT_CONFIG_* env), or the hook file itself.
+# A person allows merges for one session by starting it with AGENT_LOOP_ALLOW_MERGE=1. The guard reads
+# Claude Code's own environment, which no command the agent runs can change.
+ALLOW_MERGE = os.environ.get("AGENT_LOOP_ALLOW_MERGE") == "1"
+SWITCH = "AGENT_LOOP_ALLOW_MERGE"
 HOOKS_OFF = re.compile(r"core\.hookspath|hooks/pre-push\b|install-git-hook\.sh\b.*--uninstall", re.I)
 GRAPHQL_WRITES = re.compile(r"\b(mergePullRequest|enablePullRequestAutoMerge|updateRefs?|createCommitOnBranch|mergeBranch)\b")
 PUSH_VALUE_OPTS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
@@ -319,7 +323,7 @@ def check(cmd, cwd, root=None):
                 return reason
             continue
         if os.path.basename(seg[0]) == "gh" and gh_positionals(seg)[:2] == ["pr", "merge"]:
-            if gh_target(seg, env, d, root)[0]:
+            if not ALLOW_MERGE and gh_target(seg, env, d, root)[0]:
                 return "merges a pull request directly; ship with the ship-pr skill, which merges routine changes and hands risky ones to a human"
             continue
         if os.path.basename(seg[0]) == "gh" and gh_positionals(seg)[:1] == ["api"]:
@@ -362,12 +366,22 @@ def check(cmd, cwd, root=None):
 def main():
     try:
         data = json.load(sys.stdin)
-        cmd = (data.get("tool_input") or {}).get("command") or ""
+        tool_input = data.get("tool_input") or {}
+        # Only a person may turn the merge switch on: block any command or file edit that names it.
+        # shortcut: also blocks editing agent-loop's own docs with the plugin on; spelling the name in
+        # pieces gets past it, which only a hostile agent would do.
+        if SWITCH in json.dumps(tool_input):
+            print(f"agent-loop: blocked, this mentions {SWITCH}, which only a person may set "
+                  "(by starting the session with it).", file=sys.stderr)
+            return 2
+        cmd = tool_input.get("command") or ""
         reason = check(cmd, data.get("cwd") or os.getcwd())
     except (ValueError, TypeError):
         return 0  # unparseable command (e.g. unbalanced quotes): let the shell report it
     if reason:
-        print(f"agent-loop: blocked, this {reason}. Push a feature branch and ship with the ship-pr skill.",
+        hint = (" A person can allow merges for one session by starting it with "
+                f"{SWITCH}=1." if "merges a pull request directly" in reason else "")
+        print(f"agent-loop: blocked, this {reason}. Push a feature branch and ship with the ship-pr skill.{hint}",
               file=sys.stderr)
         return 2
     return 0
