@@ -185,6 +185,9 @@ block 'git push origin main'                                          "$gf/w"   
 rm -rf "$gf"
 cd "$t/w"
 # Merge switch: only a person turns it on, by starting the session with it set.
+# Fake gh for the merge switch's base lookup: prints $FAKE_BASE, fails when it is empty.
+mkdir "$t/bin"; printf '#!/bin/sh\n[ -n "$FAKE_BASE" ] && echo "$FAKE_BASE"\n' > "$t/bin/gh"; chmod +x "$t/bin/gh"
+export PATH="$t/bin:$PATH" FAKE_BASE=development
 gm() { # command [env value] -> guard exit, cwd = the opted-in repo
   CMD=$1 python3 -c 'import json,os; print(json.dumps({"tool_input":{"command":os.environ["CMD"]},"cwd":os.getcwd()}))' \
     | AGENT_LOOP_ALLOW_MERGE=${2:-} python3 "$guard" 2>/dev/null; echo $?
@@ -196,6 +199,19 @@ ge() { # tool_input json -> guard exit
 check "switch off: gh pr merge blocked"            "$(gm 'gh pr merge 12 --squash')" 2
 check "switch on: gh pr merge allowed"             "$(gm 'gh pr merge 12 --squash' 1)" 0
 check "switch = 0: still blocked"                  "$(gm 'gh pr merge 12' 0)" 2
+check "switch on: PR into main (protected, not ship-base) blocked"  "$(FAKE_BASE=main gm 'gh pr merge 12' 1)" 2
+check "switch on: PR into an unprotected branch allowed"            "$(FAKE_BASE=feat/x gm 'gh pr merge 12' 1)" 0
+check "switch on: base lookup fails, blocked"                       "$(FAKE_BASE= gm 'gh pr merge 12' 1)" 2
+check "switch on: nested in bash -c, PR into main blocked"          "$(FAKE_BASE=main gm "bash -c 'gh pr merge 12'" 1)" 2
+mv .claude/ship-base "$t/sb"
+check "no ship-base, trunk repo: PR into default branch allowed"    "$(FAKE_BASE=main gm 'gh pr merge 12' 1)" 0
+git update-ref refs/remotes/origin/development HEAD
+check "no ship-base, git-flow repo: PR into main blocked"           "$(FAKE_BASE=main gm 'gh pr merge 12' 1)" 2
+check "no ship-base, git-flow repo: PR into development allowed"    "$(FAKE_BASE=development gm 'gh pr merge 12' 1)" 0
+git update-ref -d refs/remotes/origin/development
+echo main > .claude/ship-base
+check "ship-base main (trunk): PR into main allowed"                "$(FAKE_BASE=main gm 'gh pr merge 12' 1)" 0
+mv "$t/sb" .claude/ship-base
 check "switch on: push to main still blocked"      "$(gm 'git push origin main' 1)" 2
 check "switch on: gh api merge still blocked"      "$(gm 'gh api -X PUT repos/o/r/pulls/12/merge' 1)" 2
 check "agent sets it inline: blocked"              "$(gm 'AGENT_LOOP_ALLOW_MERGE=1 gh pr merge 12')" 2

@@ -280,6 +280,35 @@ def gh_api_write(args, prot):
     return None
 
 
+def merge_switch_base(seg, env, d):
+    """With the merge switch on, a merge may still not land on a protected branch other than the
+    ship-base (main in a git-flow repo is production). Looks the PR's base up; fails closed."""
+    sel = gh_positionals(seg)[2:3]
+    repo = [a for k, a in enumerate(seg) if k and seg[k - 1] in ("-R", "--repo")][-1:]
+    cmd = ["gh", "pr", "view", *sel, *(["-R", *repo] if repo else []), "--json", "baseRefName", "-q", ".baseRefName"]
+    try:
+        p = subprocess.run(cmd, cwd=d, capture_output=True, text=True, timeout=20, env={**os.environ, **env})
+        base = p.stdout.strip() if p.returncode == 0 else ""
+    except Exception:
+        base = ""
+    if not base:
+        return "merges a pull request whose base branch couldn't be looked up; check it and merge it yourself"
+    top = git(d, "rev-parse", "--show-toplevel") or d
+    try:
+        with open(os.path.join(top, ".claude", "ship-base")) as fh:
+            ship = {l.strip() for l in fh if l.strip() and not l.strip().startswith("#")}
+    except OSError:
+        ship = set()
+    if not ship:  # as ship-pr: no ship-base means the default branch, unless the repo looks git-flow
+        head = git(d, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD").split("/", 1)[-1]
+        gitflow = any(git(d, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{b}") for b in ("develop", "development"))
+        ship = {head} if head and not gitflow else set()
+    if base not in ship and any(fnmatch.fnmatchcase(base, p) for p in protected(d)):
+        return (f"merges a pull request into protected branch '{base}'; the merge switch covers the "
+                "ship-base only, so a person merges this one")
+    return None
+
+
 def gh_positionals(seg):
     """gh's subcommand words, skipping flags and their values (-R x)."""
     out, k = [], 1
@@ -323,8 +352,13 @@ def check(cmd, cwd, root=None):
                 return reason
             continue
         if os.path.basename(seg[0]) == "gh" and gh_positionals(seg)[:2] == ["pr", "merge"]:
-            if not ALLOW_MERGE and gh_target(seg, env, d, root)[0]:
+            applies, path = gh_target(seg, env, d, root)
+            if applies and not ALLOW_MERGE:
                 return "merges a pull request directly; ship with the ship-pr skill, which merges routine changes and hands risky ones to a human"
+            if applies:
+                reason = merge_switch_base(seg, env, path)
+                if reason:
+                    return reason
             continue
         if os.path.basename(seg[0]) == "gh" and gh_positionals(seg)[:1] == ["api"]:
             applies, path = gh_target(seg, env, d, root)
