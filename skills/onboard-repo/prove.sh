@@ -33,7 +33,7 @@ if [ -f "$root/.claude/risky-paths" ]; then
 else
   say INFO "no .claude/risky-paths; ship-pr uses its built-in defaults"
 fi
-[ "$globs_only" = 1 ] && exit $bad
+if [ "$globs_only" = 1 ]; then [ "$bad" = 0 ] && echo "RESULT proven" || echo "RESULT not proven: fix each FAIL above"; exit $bad; fi
 
 [ -f "$root/.claude/verify.sh" ] || { echo "prove: $root/.claude/verify.sh is missing" >&2; exit 3; }
 tmp=$(mktemp -d); wt="$tmp/wt"
@@ -80,8 +80,9 @@ for spec in ${probes[@]+"${probes[@]}"}; do
   (cd "$dir" && tar cf - .) | (cd "$wt" && tar xf -)
   g add -A && g commit -q --no-verify -m "probe $name"
   if timed bash .claude/verify.sh; then say FAIL "probe $name was NOT caught: the checks passed with it planted"
-  else say PASS "probe $name caught in ${secs}s"; fi
+  else say PASS "probe $name caught in ${secs}s: $(printf '%s\n' "$out" | grep -m1 -iE 'error|fail|✗|×' | cut -c1-160)"; fi
   g reset -q --hard HEAD~1; g clean -qfd
 done
 [ ${#probes[@]} -gt 0 ] || say WARN "no probes given; nothing shows the checks catch errors"
+[ "$bad" = 0 ] && echo "RESULT proven" || echo "RESULT not proven: fix each FAIL above"
 exit $bad
