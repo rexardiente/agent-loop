@@ -33,6 +33,12 @@ Use one AskUserQuestion prompt with at most three questions. Always ask:
 
 - **Mode.** *Observe*: every agent PR waits for a person. *Routine auto-merge*: small, safe PRs merge once checks and CI pass. Recommend observe when CI deploys on merge, or the repo handles money, tenants or auth, or it is the repo's first time with agent-loop.
 
+- **Where the setup lives**, only if `claude_dir_ignored` is true. The repo's `.gitignore` keeps `.claude/` out of git. Either:
+  - *Committed*: un-ignore the agent-loop files in `.gitignore` and ship them in a PR. Teammates get them, and GitHub's copy keeps the guards on.
+  - *Local only*: the setup stays on this machine and never goes in a PR. Worktrees use the main checkout's copy. Once registered, only a person can change it.
+
+  Ask this even if the person has kept such files out of repos before. It is their call per repo.
+
 Ask anything else only if the repo can't tell you, for example whether a merge deploys when neither CI nor the docs say. Decide everything else yourself and show it in the report.
 
 ## 4. Write the setup
@@ -91,7 +97,15 @@ A probe counts as caught only if the error line it prints names the probe's file
 
 ## 6. Ship
 
-Commit only the files you wrote, on a branch named `chore/agent-loop-setup`. Ship with the `ship-pr` skill. It will be `needs-human`, because it changes `.claude/`, so a person reviews every setup.
+**Local only:** don't commit or open a PR. Run the proof again with `--register` and the same probes:
+
+```bash
+bash "${CLAUDE_SKILL_DIR}/prove.sh" --register --probe type=<dir> --probe test=<dir> <repo>
+```
+
+This records the setup, so the guards keep protecting the repo even if a file goes missing, and session start warns about missing files. After that, agents can't edit or delete these files. A person changes them by starting a session with `AGENT_LOOP_ALLOW_SETUP=1` (set when starting Claude, or in `settings.local.json` env for VS Code). Give the person the report below in place of a PR body, and tell them to run `install-git-hook.sh`.
+
+**Committed:** commit only the files you wrote, on a branch named `chore/agent-loop-setup`. Ship with the `ship-pr` skill. It will be `needs-human`, because it changes `.claude/`, so a person reviews every setup.
 
 Use this as the PR body:
 

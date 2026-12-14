@@ -30,6 +30,18 @@ HOOK_TAMPER = re.compile(
 # Claude Code's own environment, which no command the agent runs can change.
 ALLOW_MERGE = os.environ.get("AGENT_LOOP_ALLOW_MERGE") == "1"
 SWITCH = "AGENT_LOOP_ALLOW_MERGE"
+# Same for changing a registered local-only setup (onboard-repo's prove.sh --register).
+ALLOW_SETUP = os.environ.get("AGENT_LOOP_ALLOW_SETUP") == "1"
+SWITCHES = (SWITCH, "AGENT_LOOP_ALLOW_SETUP")
+SETUP_NAMES = r"(?:verify\.sh|risky-paths|ship-base|size-limits|protected-branches|worktree-setup\.sh|reviewers)"
+SETUP_MENTION = re.compile(r"\.claude/" + SETUP_NAMES + r"\b|agent-loop/setup\b")
+# A command that mentions a setup file and would delete, move, overwrite or loosen it. Running or
+# reading verify.sh (bash .claude/verify.sh 2>&1 | tail) stays allowed.
+SETUP_WRITE = re.compile(
+    r"\b(rm|mv|unlink|truncate|chmod|tee|ln)\b|\bsed\s+(-\w+\s+)*-i|\bperl\s+-\w*i|\bgit\s+(rm|checkout|restore|stash)\b"
+    r"|\bcp\b[^;&|]*\.claude/" + SETUP_NAMES + r"\s*($|[;&|)])|>\s*['\"]?[^\s;&|]*\.claude/" + SETUP_NAMES)
+# git clean -x/-X deletes ignored files, a local setup included.
+CLEAN_IGNORED = re.compile(r"\bgit\b[^;&|]*\bclean\b[^;&|]*\s-\w*[xX]")
 HOOKS_OFF = re.compile(r"core\.hookspath|hooks/pre-push\b|install-git-hook\.sh\b.*--uninstall", re.I)
 GRAPHQL_WRITES = re.compile(r"\b(mergePullRequest|enablePullRequestAutoMerge|updateRefs?|createCommitOnBranch|mergeBranch)\b")
 PUSH_VALUE_OPTS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
@@ -45,6 +57,46 @@ def git(d, *args):
         return ""
 
 
+def setup_path(top, name):
+    """top's .claude/<name>; a worktree without it uses the main checkout's (local-only setups
+    are git-ignored and never reach worktrees). Same rule as setup_file in repos.sh."""
+    p = os.path.join(top, ".claude", name)
+    if not os.path.exists(p):
+        common = git(top, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        q = os.path.join(os.path.dirname(common), ".claude", name) if common else p
+        if os.path.exists(q):
+            return q
+    return p
+
+
+def marker(top):
+    """The registered-local-setup marker (setup_marker in repos.sh), or None outside a repo."""
+    common = git(top, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return os.path.join(common, "agent-loop", "setup") if common else None
+
+
+def locked(*dirs):
+    """A repo at or one level below these folders has a registered local setup."""
+    return any(os.path.exists(marker(r) or "/nonexistent") for d in dirs if d for r in repos_under(d))
+
+
+def setup_change(tool_input, cwd, root):
+    """Why this call changes a registered local setup, or None."""
+    if ALLOW_SETUP:
+        return None
+    path = tool_input.get("file_path") or tool_input.get("notebook_path")
+    if path:
+        if SETUP_MENTION.search(path.replace(os.sep, "/")):
+            repo = os.path.dirname(os.path.dirname(os.path.abspath(path)))
+            if "agent-loop/setup" in path or locked(repo):
+                return f"edits {path}"
+        return None
+    cmd = tool_input.get("command") or ""
+    hit = ("deletes git-ignored files, agent-loop's local setup among them" if CLEAN_IGNORED.search(cmd) else
+           "changes agent-loop's local setup files" if SETUP_MENTION.search(cmd) and SETUP_WRITE.search(cmd) else None)
+    return hit if hit and locked(cwd, root) else None
+
+
 def opted(d):
     """Is d inside a repo that opted in to agent-loop? Opted in = .claude/verify.sh exists (any
     mode) or is on the remote default or develop branch, so deleting it or chmod -x doesn't switch
@@ -52,7 +104,7 @@ def opted(d):
     top = git(d, "rev-parse", "--show-toplevel")
     if not top:
         return False
-    if os.path.exists(os.path.join(top, ".claude", "verify.sh")):
+    if os.path.exists(setup_path(top, "verify.sh")) or os.path.exists(marker(top) or "/nonexistent"):
         return True
     # On the remote's default branch, or on a git-flow integration branch (verify.sh reaches
     # origin/development long before a release brings it to main).
@@ -147,7 +199,7 @@ def protected(d):
         return names
     for f in ("ship-base", "protected-branches"):
         try:
-            with open(os.path.join(top, ".claude", f)) as fh:
+            with open(setup_path(top, f)) as fh:
                 names.update(l.strip() for l in fh if l.strip() and not l.strip().startswith("#"))
         except OSError:
             pass
@@ -370,12 +422,20 @@ def main():
         # Only a person may turn the merge switch on: block any command or file edit that names it.
         # shortcut: also blocks editing agent-loop's own docs with the plugin on; spelling the name in
         # pieces gets past it, which only a hostile agent would do.
-        if SWITCH in json.dumps(tool_input):
-            print(f"agent-loop: blocked, this mentions {SWITCH}, which only a person may set "
+        named = next((s for s in SWITCHES if s in json.dumps(tool_input)), None)
+        if named:
+            print(f"agent-loop: blocked, this mentions {named}, which only a person may set "
                   "(by starting the session with it).", file=sys.stderr)
             return 2
+        cwd = data.get("cwd") or os.getcwd()
+        why = setup_change(tool_input, cwd, os.environ.get("CLAUDE_PROJECT_DIR") or cwd)
+        if why:
+            print(f"agent-loop: blocked, this {why}. That setup is local to this machine and only a person "
+                  "may change it; to allow it for one session, start it with AGENT_LOOP_ALLOW_SETUP=1.",
+                  file=sys.stderr)
+            return 2
         cmd = tool_input.get("command") or ""
-        reason = check(cmd, data.get("cwd") or os.getcwd())
+        reason = check(cmd, cwd)
     except (ValueError, TypeError):
         return 0  # unparseable command (e.g. unbalanced quotes): let the shell report it
     if reason:

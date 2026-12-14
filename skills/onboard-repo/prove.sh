@@ -3,17 +3,21 @@
 # on the current code, leave the tree unchanged, and fail on each planted error. Also checks that
 # every risky-paths pattern matches real files. The main checkout is never touched.
 #
-# Usage: prove.sh [--globs-only] [--probe NAME=DIR]... [repo]
+# Usage: prove.sh [--globs-only] [--register] [--probe NAME=DIR]... [repo]
+#   --register        for a local-only setup (git-ignored .claude/): once proven with probes,
+#                     record it so the guards keep protecting it and session start notices
+#                     missing files. Only a person can change the setup afterwards.
 #   --probe NAME=DIR  DIR mirrors repo paths; its files are copied in and committed, then the
 #                     checks must FAIL. Use one probe per kind of error (type error, failing test).
 # Exit: 0 all proven, 1 something missed or wrong, 3 checks can't run or already fail on main.
 set -uo pipefail
 hooks="$(cd "$(dirname "$0")/../../hooks" && pwd)"
 . "$hooks/repos.sh"
-globs_only=0 probes=() repo=.
+globs_only=0 register=0 probes=() repo=.
 while [ $# -gt 0 ]; do
   case $1 in
     --globs-only) globs_only=1; shift ;;
+    --register) register=1; shift ;;
     --probe) probes+=("$2"); shift 2 ;;
     *) repo=$1; shift ;;
   esac
@@ -44,7 +48,7 @@ git -C "$root" worktree add -q --detach "$wt" HEAD || exit 3
 mkdir -p "$wt/.claude"
 (cd "$root/.claude" && tar cf - --exclude worktrees --exclude settings.local.json .) | (cd "$wt/.claude" && tar xf -)
 g() { git -C "$wt" -c user.name=agent-loop -c user.email=agent-loop@localhost "$@"; }
-g add -A .claude && { g diff --cached --quiet || g commit -q --no-verify -m "agent-loop setup under test"; }
+g add -A .claude 2>/dev/null && { g diff --cached --quiet || g commit -q --no-verify -m "agent-loop setup under test"; }
 
 timed() { # label cmd... -> runs throttled like the gate; sets $out, $secs; returns the command's status
   local t0=$(date +%s) rc
@@ -85,4 +89,14 @@ for spec in ${probes[@]+"${probes[@]}"}; do
 done
 [ ${#probes[@]} -gt 0 ] || say WARN "no probes given; nothing shows the checks catch errors"
 [ "$bad" = 0 ] && echo "RESULT proven" || echo "RESULT not proven: fix each FAIL above"
+if [ "$register" = 1 ]; then
+  if [ "$bad" = 0 ] && [ ${#probes[@]} -gt 0 ]; then
+    m=$(setup_marker "$root"); mkdir -p "$(dirname "$m")"
+    (cd "$root/.claude" && for f in verify.sh risky-paths ship-base size-limits protected-branches worktree-setup.sh reviewers; do
+       [ -e "$f" ] && echo "$f"; done) > "$m"
+    echo "REGISTERED local setup: $(tr '\n' ' ' < "$m")"
+  else
+    echo "NOT REGISTERED: registering needs a full proof with probes"
+  fi
+fi
 exit $bad

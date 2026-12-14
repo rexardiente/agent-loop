@@ -43,7 +43,7 @@ With fewer than about 5 agent PRs or 20 gate runs, say there isn't enough data y
 
 ## 3. Report, then change on request
 
-Lead with the trust rate and the two or three changes that matter most, each with its evidence. Make no change until the person agrees. Then edit the repo's `.claude/` files on a branch, rerun `prove.sh` with fresh probes, and ship with `ship-pr`.
+Lead with the trust rate and the two or three changes that matter most, each with its evidence. Make no change until the person agrees. A registered local-only setup can only be changed in a session the person started with `AGENT_LOOP_ALLOW_SETUP=1`; if they haven't, say so. Then edit the repo's `.claude/` files on a branch, rerun `prove.sh` with fresh probes, and ship with `ship-pr`.
 
 ## Problems in agent-loop itself
 
