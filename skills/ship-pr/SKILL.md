@@ -16,7 +16,7 @@ Use this only after the `definition-of-done` skill is satisfied.
    It rebases onto the latest base first. If that conflicts, the PR goes to a human; don't force it.
 4. Report the outcome as the script prints it:
    - **routine:** the PR was merged. Give the link.
-   - **needs-human:** the PR is open with the `needs-human` label. Give the link and each reason. Do not try to get around a reason, e.g. by splitting the change to slip under the size limit or editing `.claude/risky-paths`.
+   - **needs-human:** the PR is open with the `needs-human` label. Give the link and each reason. Do not try to get around a reason, e.g. by splitting the change to slip under the size limit or editing `.claude/risky-paths`. Even when the session allows merges (`AGENT_LOOP_ALLOW_MERGE=1`), merge a `needs-human` PR only when the person asks for that PR in this session, and say which reasons you are overriding on their word.
 
 Never run `gh pr merge` yourself, and never push to the base or a protected branch; hooks block both.
 
