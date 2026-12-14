@@ -9,3 +9,7 @@ export NODE_OPTIONS="${NODE_OPTIONS:-} --max-old-space-size=${AGENT_LOOP_HEAP_MB
 npm run -s lint
 npm run -s typecheck
 npx vitest run --maxWorkers="${AGENT_LOOP_CPUS:-2}"   # jest: --maxWorkers too; pytest-xdist: -n "$AGENT_LOOP_CPUS"
+# Slow suite? Test only what this branch changed since it left the base branch. Committed work
+# counts too: the agent commits before it stops, so never compare with uncommitted changes only.
+# base=$(git merge-base HEAD "$(git symbolic-ref -q --short refs/remotes/origin/HEAD || echo origin/main)")
+# npx vitest run --changed "$base" --passWithNoTests     # jest: npx jest --changedSince="$base" --passWithNoTests

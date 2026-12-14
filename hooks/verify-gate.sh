@@ -49,17 +49,20 @@ for root in ${repos[@]+"${repos[@]}"}; do
   if [ "$root" != "$own" ] && [ -n "$sid" ] && [ -e "$state/baseline-$sid" ] && [ ! -e "$state/touched-$sid" ]; then continue; fi
 
   fails="$state/fails-${sid:-nosession}"
+  t0=$(date +%s)
   if ! setup_out=$(ensure_setup "$root" 2>&1); then
     out="worktree setup (.claude/worktree-setup.sh) failed, so the checks could not run:
 $setup_out"
   elif out=$(cd "$root" && bash "$limit" bash "$verify" 2>&1); then
     echo "$fp" > "$state/passed"
     rm -f "$fails"
+    gate_log "$state" pass "$t0" "$sid" "$fp" ""
     continue
   fi
 
   n=$(( $(cat "$fails" 2>/dev/null || echo 0) + 1 ))
   name=$(basename "$root")
+  gate_log "$state" "$([ "$n" -gt "$max" ] && echo exhausted || echo fail)" "$t0" "$sid" "$fp" "$out"
   if [ "$n" -gt "$max" ]; then
     rm -f "$fails"
     exhausted+=("$name")

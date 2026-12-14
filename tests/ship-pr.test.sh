@@ -33,6 +33,11 @@ case_ "yarn.lock"                  needs-human "echo x > yarn.lock"
 case_ ".env file"                  needs-human "echo X=1 > .env"
 case_ "auth code"                  needs-human "mkdir -p src/auth; echo x > src/auth/login.js"
 case_ "nested go.mod"              needs-human "mkdir -p svc; echo x > svc/go.mod"
+# Per-repo size limits (.claude/size-limits); the env still wins.
+git checkout -q main; printf 'files=30\nlines=1000\n' > .claude/size-limits; git add -A; git commit -qm limits; git push -q origin main
+case_ "500 lines under a 1000 limit"  routine     "seq 1 500 > src/big.js"
+check "env overrides the file" "$(AGENT_LOOP_MAX_LINES=400 decide)" needs-human
+git checkout -q main; git rm -q .claude/size-limits; git commit -qm nolimits; git push -q origin main
 # git-flow: agents merge into development; main is the default branch and protected.
 git remote set-head origin main
 git checkout -q main; git push -q origin main:development
