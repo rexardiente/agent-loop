@@ -22,8 +22,9 @@ done
 method=${AGENT_LOOP_MERGE_METHOD:-squash}
 case "$method" in squash|merge|rebase) ;; *) echo "ship-pr: AGENT_LOOP_MERGE_METHOD must be squash, merge or rebase" >&2; exit 64 ;; esac
 
-root=$(git rev-parse --show-toplevel 2>/dev/null) || {
-  echo "ship-pr: $(pwd) is not inside a git repo. In a multi-repo workspace, cd into the repo you changed first (cd <repo> && bash .../ship-pr.sh ...), one PR per repo." >&2
+# A workspace root can itself be a repo with no commits: treat that like "not in a repo".
+root=$(git rev-parse --show-toplevel 2>/dev/null) && git rev-parse -q --verify HEAD >/dev/null || {
+  echo "ship-pr: $(pwd) is not inside a git repo with commits. In a multi-repo workspace, cd into the repo you changed first (cd <repo> && bash .../ship-pr.sh ...), one PR per repo." >&2
   exit 1; }
 cd "$root"
 branch=$(git rev-parse --abbrev-ref HEAD)
