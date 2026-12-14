@@ -158,6 +158,8 @@ def main():
         "pr_sizes": pr_sizes(root),
         "docs": docs_chain(root),
         "agent_loop_files": existing,
+        # .claude/ git-ignored: the setup can't go in a PR as is (commit it, or keep it local).
+        "claude_dir_ignored": subprocess.run(["git", "-C", root, "check-ignore", "-q", "--no-index", ".claude/verify.sh"]).returncode == 0,
     }
     json.dump(facts, sys.stdout, indent=1)
     print()
