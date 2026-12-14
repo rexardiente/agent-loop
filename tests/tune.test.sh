@@ -20,8 +20,8 @@ created=$(date -u -r $((now-3600)) +%Y-%m-%dT%H:%M:%SZ); later=$(date -u -r $((n
 mkdir "$t/bin"; cat > "$t/bin/gh" <<GH
 #!/bin/sh
 cat <<'JSON'
-[{"number":3,"state":"MERGED","createdAt":"$created","url":"u3","body":"x\n### agent-loop\n- Decision: **needs-human**\n- Needs a human: 900 lines changed (limit 400)","commits":[{"committedDate":"$created"}]},
- {"number":2,"state":"MERGED","createdAt":"$created","url":"u2","body":"### agent-loop\n- Decision: **needs-human**\n- Needs a human: touches src/pay/a.ts (src/pay/**)\n- Needs a human: touches src/pay/b.ts (src/pay/**)","commits":[{"committedDate":"$created"},{"committedDate":"$later"}]},
+[{"number":3,"state":"MERGED","createdAt":"$created","url":"u3","body":"x\n### agent-loop\n- Decision: **needs-human**\n- Needs a human: 900 lines changed (limit 400)","commits":[{"authoredDate":"$created","committedDate":"$later"}]},
+ {"number":2,"state":"MERGED","createdAt":"$created","url":"u2","body":"### agent-loop\n- Decision: **needs-human**\n- Needs a human: touches src/pay/a.ts (src/pay/**)\n- Needs a human: touches src/pay/b.ts (src/pay/**)","commits":[{"committedDate":"$created"},{"authoredDate":"$later","committedDate":"$later"}]},
  {"number":1,"state":"CLOSED","createdAt":"$created","url":"u1","body":"### agent-loop\n- Decision: **routine**","commits":[]},
  {"number":4,"state":"MERGED","createdAt":"$created","url":"u4","body":"a person's PR","commits":[]}]
 JSON

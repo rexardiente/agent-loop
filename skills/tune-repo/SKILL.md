@@ -21,7 +21,7 @@ bash "${CLAUDE_SKILL_DIR}/../onboard-repo/prove.sh" --globs-only <repo>
 
 **Agent PRs** come from GitHub, read from ship-pr's `### agent-loop` block in each PR:
 - the decisions and the reasons a PR needed a person
-- PRs that were changed after opening, which are the fix-ups
+- PRs that were changed after opening, which are the fix-ups. The agent's own follow-up commits count here too, because the agent and the person usually commit under the same identity. Read the commits before blaming the agent.
 - **trust_rate**: the share of merged agent PRs that merged exactly as shipped. This is the number that matters.
 
 ## 2. Judge
