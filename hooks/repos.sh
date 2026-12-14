@@ -55,3 +55,30 @@ ensure_setup() {
      bash "$(dirname "${BASH_SOURCE[0]}")/run-limited.sh" bash .claude/worktree-setup.sh) || return 1
   echo "$key" > "$state/setup-done"
 }
+
+# One line per gate run, for the tune-repo skill: epoch, result, seconds, session, fingerprint,
+# first error-looking line. Kept to the last 1000 runs.
+gate_log() { # state result start_epoch session fingerprint output
+  local log="$1/log" err
+  err=$(printf '%s\n' "$6" | grep -m1 -iE 'error|fail|✗|×' | tr '\t' ' ' | cut -c1-200)
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$2" "$(( $(date +%s) - $3 ))" "${4:-}" "${5%% *}" "$err" >> "$log"
+  if [ "$(wc -l < "$log")" -gt 2000 ]; then tail -n 1000 "$log" > "$log.tmp" && mv "$log.tmp" "$log"; fi
+}
+
+# ship-pr's risky-path match, shared with onboard-repo's coverage check: bash [[ == ]] lets *
+# cross "/"; "**/x" also matches a root-level "x".
+path_matches() { # file pattern
+  [[ $1 == $2 ]] && return 0
+  [[ $2 == '**/'* && $1 == ${2#'**/'} ]] && return 0
+  return 1
+}
+
+# Size limits above which ship-pr hands a PR to a person: env, then .claude/size-limits
+# (lines "files=N" / "lines=N"), then 30 / 400.
+size_limit() { # repo_root files|lines
+  local env v
+  env=$( [ "$2" = files ] && echo "${AGENT_LOOP_MAX_FILES:-}" || echo "${AGENT_LOOP_MAX_LINES:-}" )
+  [ -n "$env" ] && { echo "$env"; return; }
+  v=$(sed -n "s/^[[:space:]]*$2[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p" "$1/.claude/size-limits" 2>/dev/null | tail -1)
+  echo "${v:-$( [ "$2" = files ] && echo 30 || echo 400 )}"
+}

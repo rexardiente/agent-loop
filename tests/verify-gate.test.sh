@@ -24,6 +24,9 @@ check "unchanged tree -> no rerun"      "$(run s3; wc -l < "$log" | tr -d ' ')" 
 1"
 rm ok
 check "file change invalidates cache"   "$(run s4)" 2
+gl="$t/.git/agent-loop/log"
+check "gate log: one line per run"      "$(cut -f2 "$gl" | tr '\n' ' ')" "fail fail fail exhausted fail pass fail "
+check "gate log: session recorded"      "$(tail -1 "$gl" | cut -f4)" s4
 
 # workspace: a folder of repos, not itself a repo (CLAUDE_PROJECT_DIR is how Claude Code tells hooks)
 ws=$(mktemp -d); trap 'rm -rf "$t" "$ws"' EXIT; mkdir -p "$ws/notes"
