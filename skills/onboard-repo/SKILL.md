@@ -46,6 +46,7 @@ Ask anything else only if the repo can't tell you, for example whether a merge d
 Templates are in `${CLAUDE_SKILL_DIR}/../../templates`. Write into the repo's own `.claude/`:
 
 - **`verify.sh`**: lint, typecheck and unit tests, the fast part of CI.
+  - It runs from the folder being checked, which may be a worktree using the main checkout's copy of this script. Work from the current folder (`cd "$(git rev-parse --show-toplevel)"` is fine). Never locate the repo from the script's own path (`$0`, `dirname`, `BASH_SOURCE`). The same goes for `worktree-setup.sh`.
   - Never call a script listed in `mutating_scripts`. Run the non-writing form: `eslint` without `--fix`, `prettier --check`.
   - Pin the Node version through nvm if `node.node` is set.
   - Use `AGENT_LOOP_CPUS` and `AGENT_LOOP_HEAP_MB` (see the template).
