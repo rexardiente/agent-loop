@@ -75,4 +75,8 @@ out=$(bash "$ship" --base main --dry-run 2>&1); check "refuses dirty tree" "$?" 
 nr=$(mktemp -d); out=$(cd "$nr" && bash "$ship" --dry-run 2>&1); rc=$?; rm -rf "$nr"
 check "outside a repo: refused"        "$rc" 1
 check "outside a repo: says cd first"  "$(printf '%s' "$out" | grep -c 'cd into the repo you changed first')" 1
+# a workspace root that is a repo with no commits gets the same hint as a plain folder
+er=$(mktemp -d); git init -q "$er"; out=$(cd "$er" && bash "$ship" --dry-run 2>&1); rc=$?; rm -rf "$er"
+check "root repo with no commits: refused"  "$rc" 1
+check "root repo with no commits: cd hint"  "$(printf '%s' "$out" | grep -c 'cd into the repo you changed first')" 1
 exit $fail
