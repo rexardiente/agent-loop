@@ -12,8 +12,10 @@ cat > "$t/bin/gh" <<'GH'
 #!/usr/bin/env bash
 log="$FAKE/calls"; echo "$*" >> "$log"
 case "$1 $2" in
-  "pr view")   [ -f "$FAKE/pr" ] || exit 1; [ "${3:-}" = "--json" ] || [ "${4:-}" = "--json" ] && echo "https://example/pr/1"; exit 0 ;;
-  "pr create") touch "$FAKE/pr" ;;
+  "pr edit")   exit 1 ;;  # what gh 2.66 does, and so does a plain `pr view`
+  "pr view")   [ -f "$FAKE/pr" ] || exit 1; case "$*" in *--json*) ;; *) exit 1 ;; esac
+               case "$*" in *"--json number"*) echo 1; exit 0 ;; esac; [ "${3:-}" = "--json" ] || [ "${4:-}" = "--json" ] && echo "https://example/pr/1"; exit 0 ;;
+  "pr create") [ ! -f "$FAKE/pr" ] || { echo "already exists" >&2; exit 1; }; touch "$FAKE/pr" ;;
   "pr checks") n=$(cat "$FAKE/n" 2>/dev/null || echo 0); echo $((n+1)) > "$FAKE/n"
                line=$(sed -n "$((n+1))p" "$FAKE/checks"); [ -n "$line" ] || line=$(tail -1 "$FAKE/checks"); echo "$line" ;;
 esac
@@ -33,7 +35,7 @@ run() { # name, checks-sequence, change, expected merged?(yes/no), expected labe
   bash "$ship" --base main --title "$1" >/dev/null 2>&1; local rc=$?
   check "$1: exits 0"   "$rc" 0
   check "$1: merged"    "$(grep -q '^pr merge' "$FAKE/calls" && echo yes || echo no)" "$4"
-  check "$1: labelled"  "$(grep -q 'add-label needs-human' "$FAKE/calls" && echo yes || echo no)" "$5"
+  check "$1: labelled"  "$(grep -q 'labels\[\]=needs-human' "$FAKE/calls" && echo yes || echo no)" "$5"
 }
 run "CI registers late, then passes" '{} {} {"pending":2} {"pass":2}' "echo b >> src/a.js" yes no
 run "CI fails"                       '{} {"pending":1} {"fail":1,"pass":1}' "echo c >> src/a.js" no yes
@@ -88,7 +90,7 @@ moves_main 'echo theirs > src/a.js' theirs
 before=$(git rev-parse HEAD)
 AGENT_LOOP_CI_WAIT=0 bash "$ship" --base main >/dev/null 2>&1; check "conflict: exits 0" "$?" 0
 check "conflict: not merged"         "$(grep -c '^pr merge' "$FAKE/calls")" 0
-check "conflict: needs-human"        "$(grep -c 'add-label needs-human' "$FAKE/calls")" 1
+check "conflict: needs-human"        "$(grep -c 'labels\[\]=needs-human' "$FAKE/calls")" 1
 check "conflict: branch left as is"  "$(git rev-parse HEAD)" "$before"
 check "conflict: no rebase in progress" "$([ -d "$(git rev-parse --git-dir)/rebase-merge" ] && echo yes || echo no)" no
 # merging from a linked worktree (claude -w): no local branch switching, remote branch deleted
@@ -99,4 +101,21 @@ check "worktree: merged without --delete-branch" "$(grep '^pr merge' "$FAKE/call
 check "worktree: merged"             "$(grep -c '^pr merge' "$FAKE/calls")" 1
 check "worktree: remote branch deleted" "$(git ls-remote "$t/origin.git" refs/heads/wt-feat | wc -l | tr -d ' ')" 0
 git worktree remove --force "$t/wt"
+# an existing PR is updated, not created again
+fresh; echo e1 > src/e.js; git add -A; git commit -qm e1; touch "$FAKE/pr"
+printf 'me\norg/team\n' > .claude/reviewers; git add -A; git commit -qm reviewers   # .claude/ is risky: needs-human
+AGENT_LOOP_CI_WAIT=0 bash "$ship" --base main >/dev/null 2>&1; check "existing PR: exits 0" "$?" 0
+check "existing PR: not created again" "$(grep -c '^pr create' "$FAKE/calls")" 0
+check "existing PR: body updated"      "$(grep -c '^api -X PATCH repos/{owner}/{repo}/pulls/1 -f body=' "$FAKE/calls")" 1
+check "existing PR: labelled"          "$(grep -c 'issues/1/labels -f labels\[\]=needs-human' "$FAKE/calls")" 1
+check "reviewers: person and team"     "$(grep -cE 'requested_reviewers -f (reviewers\[\]=me|team_reviewers\[\]=team)$' "$FAKE/calls")" 2
+# a failure above a long passing tail is still shown, with the full output kept
+fresh
+printf '#!/bin/sh\necho "baseline: 4 NEW lint problem(s)"\ni=0; while [ $i -lt 30000 ]; do echo "error line $i"; i=$((i+1)); done\ni=0; while [ $i -lt 60 ]; do echo "ok $i"; i=$((i+1)); done\nexit 1\n' > .claude/verify.sh
+git add -A; git commit -qm failing
+out=$(AGENT_LOOP_CI_WAIT=0 bash "$ship" --base main 2>&1); check "failed checks: still hands over" "$?" 0
+check "failed checks: early cause shown"  "$(printf '%s\n' "$out" | grep -c '  1: baseline: 4 NEW')" 1
+check "failed checks: causes are capped"  "$(printf '%s\n' "$out" | grep -c 'error line')" 19
+f=$(printf '%s\n' "$out" | sed -n 's/^Full output: //p')
+check "failed checks: full output saved"  "$(wc -l < "$f" | tr -d ' ')" 30061
 exit $fail

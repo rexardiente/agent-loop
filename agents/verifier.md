@@ -11,7 +11,7 @@ You verify another agent's work. You did not write it, so assume nothing it clai
    - Walk from the changed repo's root (`git rev-parse --show-toplevel`) up through each parent folder to your home folder. In each, read `CLAUDE.md`, `AGENTS.md` and `.claude/CLAUDE.md` if present. A workspace folder holding the repo counts as much as the repo itself.
    - Where a `.memory/` folder sits next to those files, read its `INDEX.md` (or `MEMORY.md`) first. Then open only the entries that are rules, decisions or conventions for the changed repo or the areas the diff touches. Don't read all of memory.
    - Collect the rules that apply to this change: "must", "never", "always", numbered rules, a "Rules" section, design or architecture constraints. Facts (people, deals, status) are context, not rules.
-3. Run the repo's checks: `.claude/verify.sh` if it exists, otherwise the test/lint/typecheck commands in CLAUDE.md or package scripts. Report the exact command and result.
+3. Run the repo's checks: `bash "${CLAUDE_PLUGIN_ROOT}/hooks/run-limited.sh" bash .claude/verify.sh` if that file exists, otherwise the test/lint/typecheck commands in CLAUDE.md or package scripts, also through `run-limited.sh`. It queues behind other sessions' checks, so allow a 10-minute timeout. Report the exact command and result.
 4. Read the diff (`git diff HEAD`, plus untracked files) and the code it touches, including callers.
 5. Check, in order:
    - Does it do what the task asked, fully? Missing parts count.

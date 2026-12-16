@@ -57,6 +57,26 @@ ensure_setup() {
   echo "$key" > "$state/setup-done"
 }
 
+# What an agent needs from a failed check run: likely causes from above the tail (a long test run
+# pushes an earlier lint failure out of view), the tail, and where the full output is.
+failure_output() { # state output tail_lines
+  local file="$1/last-check.log" total
+  printf '%s\n' "$2" > "$file"
+  total=$(wc -l < "$file")
+  # One awk, not grep | head: ship-pr runs with pipefail, where head closing early would kill it.
+  awk -v cut="$(( total - $3 ))" '
+    NR > cut || n >= 20 { next }
+    { l = tolower($0) }
+    l ~ /✓|√|^ *pass |(^|[^0-9])0 (errors?|fail)/ { next }
+    l ~ /(^|[^a-z])(errors?|fail(ed|ure|ures|ing)?|fatal|exception|panic)([^a-z]|$)|✗|✖|✕|×|^==|^baseline:|^new:/ {
+      if (!n++) print "Possible causes earlier in the output:"
+      print "  " NR ": " substr($0, 1, 300)
+    }' "$file"
+  echo "Last $3 lines:"
+  tail -n "$3" "$file"
+  echo "Full output: $file"
+}
+
 # One line per gate run, for the tune-repo skill: epoch, result, seconds, session, fingerprint,
 # first error-looking line. Kept to the last 1000 runs.
 gate_log() { # state result start_epoch session fingerprint output

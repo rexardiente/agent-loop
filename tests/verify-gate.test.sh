@@ -105,4 +105,9 @@ unset AGENT_LOOP_STATE; rm -rf "$sr"
 cd "$t"; hint() { printf '{"session_id":"h"}' | AGENT_LOOP_MAX_RETRIES=2 bash "$gate" 2>&1 | grep -c send-feedback; }
 check "feedback hint: not before the last attempt" "$(hint)" 0
 check "feedback hint: on the last attempt"         "$(hint)" 1
+# a cause above the last 80 lines is still shown; passing lines that mention errors aren't
+printf '#!/bin/sh\necho "src/a.ts: error TS2322"\necho "✓ handles error"\ni=0; while [ $i -lt 100 ]; do echo "fine $i"; i=$((i+1)); done\nexit 1\n' > .claude/verify.sh
+out=$(printf '{"session_id":"long"}' | bash "$gate" 2>&1)
+check "long output: early cause shown"     "$(printf '%s\n' "$out" | grep -c '  1: src/a.ts: error TS2322')" 1
+check "long output: passing lines skipped" "$(printf '%s\n' "$out" | grep -c 'handles error')" 0
 exit $fail

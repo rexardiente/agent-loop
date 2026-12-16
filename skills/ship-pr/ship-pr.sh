@@ -119,7 +119,7 @@ max_files=$(size_limit "$root" files) max_lines=$(size_limit "$root" lines)
 if ! setup_out=$(ensure_setup "$root" 2>&1); then
   reasons+=("worktree setup (.claude/worktree-setup.sh) failed")
   verify="not run (setup failed)"
-  printf '%s\n' "$setup_out" | tail -n 40 >&2
+  failure_output "$(state_dir "$root")" "$setup_out" 40 >&2
 elif vf=$(setup_file "$root" verify.sh); [ ! -x "$vf" ]; then
   reasons+=("repo has no .claude/verify.sh, so nothing verified it")
   verify="none"
@@ -128,7 +128,7 @@ elif out=$(bash "$(cd "$(dirname "$0")/../../hooks" && pwd)/run-limited.sh" "$vf
 else
   reasons+=(".claude/verify.sh failed")
   verify="FAILED"
-  printf '%s\n' "$out" | tail -n 40 >&2
+  failure_output "$(state_dir "$root")" "$out" 40 >&2
 fi
 
 if [ ${#reasons[@]} -eq 0 ]; then decision=routine; else decision=needs-human; fi
@@ -154,14 +154,17 @@ if ! git push -q -u --force-with-lease --force-if-includes origin "$branch"; the
   echo "ship-pr: rebase onto origin/$branch keeping their commits, then ship again." >&2
   exit 1
 fi
-if gh pr view "$branch" >/dev/null 2>&1; then
-  gh pr edit "$branch" --body "$body" >/dev/null
+# Older gh (2.66 at least) fails on a plain `gh pr view` and on every `gh pr edit`: both ask for the
+# retired Projects (classic) field. So name the fields, and edit through the REST API.
+if num=$(gh pr view "$branch" --json number -q .number 2>/dev/null); then
+  gh api -X PATCH "repos/{owner}/{repo}/pulls/$num" -f body="$body" >/dev/null
 else
   args=(--base "$base" --head "$branch" --body "$body")
   if [ -n "$title" ]; then args+=(--title "$title"); else args+=(--title "$(git log -1 --format=%s)"); fi
   gh pr create "${args[@]}" >/dev/null
 fi
 url=$(gh pr view "$branch" --json url -q .url)
+num=${url##*/}
 
 # If the repo has its own CI, its result is an independent second gate: wait for it.
 ci_wait=${AGENT_LOOP_CI_WAIT:-1800} ci_poll=${AGENT_LOOP_CI_POLL:-20} ci_grace=${AGENT_LOOP_CI_GRACE:-90}
@@ -203,10 +206,11 @@ if [ "$decision" = routine ]; then
   echo "ship-pr: merged $url"
 else
   gh label create needs-human --color D93F0B --description "agent-loop: a person must review" >/dev/null 2>&1 || true
-  gh pr edit "$branch" --add-label needs-human >/dev/null
+  gh api "repos/{owner}/{repo}/issues/$num/labels" -f 'labels[]=needs-human' >/dev/null
   if [ -f "$(setup_file "$root" reviewers)" ]; then
     while IFS= read -r r; do
-      [ -n "$r" ] && gh pr edit "$branch" --add-reviewer "$r" >/dev/null 2>&1 || true
+      case "$r" in */*) who="team_reviewers[]=${r#*/}" ;; *) who="reviewers[]=$r" ;; esac
+      gh api "repos/{owner}/{repo}/pulls/$num/requested_reviewers" -f "$who" >/dev/null 2>&1 || true
     done < <(grep -vE '^[[:space:]]*(#|$)' "$(setup_file "$root" reviewers)" || true)
   fi
   echo "ship-pr: needs a human, not merged: $url"

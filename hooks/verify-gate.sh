@@ -71,7 +71,7 @@ $setup_out"
   echo "$n" > "$fails"
   blocked=1
   report+="agent-loop: $name/.claude/verify.sh failed (attempt $n of $max). Fix the cause; do not weaken, skip or delete checks.
-$(printf '%s\n' "$out" | tail -n 80)
+$(failure_output "$state" "$out" 80)
 "
   # The hand-back message below reaches only the person, so the agent is told on its last attempt.
   [ "$n" -lt "$max" ] || report+="Last attempt. If agent-loop itself caused this (not the code or the repo's own checks), report it with the send-feedback skill.
