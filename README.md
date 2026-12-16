@@ -76,7 +76,7 @@ agent-loop supports that:
 - `ship-pr` merges from inside a worktree without touching the main checkout.
 - A session that starts in a checkout where another session was active in the last 30 minutes **gets a warning** to use `claude -w`.
 
-Tools that scan from the repo root (a root `eslint .`, a broad `tsconfig` include, vitest's default globs) can see `.claude/worktrees/`. Add it to their ignore settings. Per-package tooling, as in rfq-autopilot, isn't affected.
+Tools that scan from the repo root (a root `eslint .`, a broad `tsconfig` include, vitest's default globs) can see `.claude/worktrees/`. Add it to their ignore settings. Per-package tooling isn't affected.
 
 Not solved by worktrees: two tasks editing the same lines still conflict at merge time (you resolve it), and dev servers or databases on fixed ports need different ports per session.
 
