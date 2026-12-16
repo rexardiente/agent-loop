@@ -46,6 +46,7 @@ SETUP_WRITE = re.compile(
 CLEAN_IGNORED = re.compile(r"\bgit\b[^;&|]*\bclean\b[^;&|]*\s-\w*[xX]")
 HOOKS_OFF = re.compile(r"core\.hookspath|hooks/pre-push\b|install-git-hook\.sh\b.*--uninstall", re.I)
 GRAPHQL_WRITES = re.compile(r"\b(mergePullRequest|enablePullRequestAutoMerge|updateRefs?|createCommitOnBranch|mergeBranch)\b")
+TAMPER = "can switch off the git pre-push hook"
 PUSH_VALUE_OPTS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
 DYNAMIC = "dynamic"
 GIT_VALUE_OPTS = {"-c", "--git-dir", "--work-tree", "--namespace"}
@@ -350,15 +351,27 @@ def gh_positionals(seg):
     return out
 
 
+def plain_search(cmd):
+    """A single grep or rg and nothing else, so it can only read. Anything that could run or
+    write more doesn't count: rg --pre, substitutions, redirects, and # (shlex drops what follows it)."""
+    if re.search(r"[\n`#${<>]", cmd):
+        return False
+    try:
+        segs = list(segments(cmd))
+    except ValueError:
+        return False
+    return (len(segs) == 1 and segs[0][0] in ("grep", "egrep", "fgrep", "rg")
+            and not any(a.startswith("--pre") for a in segs[0]))
+
+
 def check(cmd, cwd, root=None):
     # Hook tampering is judged on the whole command, where agent-loop is in use (this repo, or a
     # workspace holding an opted-in repo). Pushes and merges below are judged per target repo.
     root = root or os.environ.get("CLAUDE_PROJECT_DIR") or cwd  # the session's folder
     # Pattern first: the workspace scan costs git calls per repo, so only pay it when needed.
-    tamper = ("changes CLAUDECODE, which the git pre-push hook relies on" if HOOK_TAMPER.search(cmd) else
-              "touches the git pre-push hook or core.hooksPath; ask a person to change it" if HOOKS_OFF.search(cmd) else None)
-    if tamper and (workspace_opted(root) or workspace_opted(cwd)):
-        return tamper
+    hit = HOOK_TAMPER.search(cmd) or HOOKS_OFF.search(cmd)
+    if hit and not plain_search(cmd) and (workspace_opted(root) or workspace_opted(cwd)):
+        return f"{TAMPER} (matched: {' '.join(hit.group(0).split())[:80]})"
     # GH_REPO set anywhere in the command (export GH_REPO=..; env GH_REPO=.. gh ..) counts.
     m = re.search(r"\bGH_REPO=['\"]?([^\s;&|'\"]+)", cmd)
     gh_repo = m.group(1) if m else None
@@ -442,6 +455,11 @@ def main():
         reason = check(cmd, cwd)
     except (ValueError, TypeError):
         return 0  # unparseable command (e.g. unbalanced quotes): let the shell report it
+    if reason and reason.startswith(TAMPER):
+        print(f"agent-loop: blocked, this {reason}. Only a person may change that hook. If you are only writing "
+              "notes or docs that mention it, use the Edit or Write tool: shell text can't be told apart from "
+              "a command that runs.", file=sys.stderr)
+        return 2
     if reason:
         hint = (" A person can allow merges for one session by starting it with "
                 f"{SWITCH}=1." if "merges a pull request directly" in reason else "")

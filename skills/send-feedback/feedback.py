@@ -75,15 +75,17 @@ def main():
     if not a.title or not a.body_file:
         ap.error("--title and --body-file are required")
 
+    src = Path(a.body_file).resolve()
+    resend = src.parent == STATE.resolve()  # a draft saved earlier already has its environment block
     title = redact(a.title).strip()
     version = json.loads((HERE / "../../.claude-plugin/plugin.json").read_text())["version"]
-    body = redact(Path(a.body_file).read_text()).strip() + f"""
+    body = redact(src.read_text()).strip() + ("\n" if resend else f"""
 
 ### Environment
 - agent-loop {version}
 - {platform.system()} {platform.release()} {platform.machine()}
 - {first_line("git", "--version")}, {first_line("gh", "--version")}, Python {platform.python_version()}
-"""
+""")
     STATE.mkdir(parents=True, exist_ok=True)
     session = re.sub(r"[^\w-]", "", os.environ.get("CLAUDE_CODE_SESSION_ID", "")) or time.strftime("day-%Y%m%d")
     marker = STATE / f"sent-{session}"
@@ -91,7 +93,7 @@ def main():
         print(f"feedback: this session already gave feedback ({marker.read_text().strip()}). "
               "Tell the person about anything else instead.", file=sys.stderr)
         return 1
-    draft = STATE / f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.md"
+    draft = src if resend else STATE / f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.md"
     draft.write_text(body)
 
     target = inbox or PUBLIC
@@ -102,7 +104,6 @@ def main():
             number = next((i["number"] for i in issues if i["title"].strip().lower() == title.lower()), None)
         elif number not in [i["number"] for i in issues]:
             print(f"feedback: #{number} is not an open issue in {inbox}", file=sys.stderr)
-            draft.unlink()
             return 1
     if number is None:
         cmd = ["gh", "issue", "create", "-R", target, "--title", title, "--body-file", str(draft)]
@@ -115,10 +116,11 @@ def main():
         draft.unlink()
         print(f"feedback: filed in the private inbox: {url}")
         return 0
-    marker.write_text(str(draft))
     why = f"the inbox {inbox} can't be used (not private, or no access)" if inbox else "no private inbox is set up"
     print(f"feedback: NOT sent, {why}. Draft saved to {draft}\n\n# {title}\n\n{body}\n"
-          f"Show the person this draft. If they want it posted to {target}, they can run:\n! {shlex.join(cmd)}")
+          f"Show the person this draft. If they want it posted to {target}, they can run:\n! {shlex.join(cmd)}\n"
+          "If they set up a private inbox instead (git config --global agent-loop.feedbackRepo OWNER/NAME), "
+          "run this script again with --body-file set to the draft.")
     return 0
 
 

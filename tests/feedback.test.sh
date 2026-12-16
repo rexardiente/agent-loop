@@ -49,4 +49,16 @@ send g --title 'Gate: known problem' >/dev/null
 check "same title: comments instead" "$(grep -c '^issue comment 7 -R me/inbox ' "$t/calls")/$(writes)" 1/1
 send h --title y --comment 7 >/dev/null; check "--comment: adds to it" "$(grep -c '^issue comment 7 ' "$t/calls")" 1
 check "--comment on unknown issue: refused" "$(send i --title y --comment 99)/$(writes)" 1/0
+# a draft saved before the inbox was set up can be sent later from the same session
+git config --global --unset agent-loop.feedbackRepo; rm -f "$HOME"/.agent-loop/feedback/*.md
+send z --title later >/dev/null; d=$(ls "$HOME"/.agent-loop/feedback/*.md)
+git config --global agent-loop.feedbackRepo me/inbox; mv "$t/in" "$t/in.bak"; cp "$d" "$t/copy"
+check "draft: wrong --comment keeps it" "$(: > "$t/calls"; CLAUDE_CODE_SESSION_ID=z python3 "$fb" --title later --body-file "$d" --comment 99 >/dev/null 2>&1; echo $?; ls "$d" | wc -l | tr -d ' ')" "1
+1"
+CLAUDE_CODE_SESSION_ID=z python3 "$fb" --title later --body-file "$d" > "$t/out" 2>&1
+check "draft: sent later"               "$(writes)" 1
+check "draft: text unchanged"           "$(cmp -s "$t/copy" "$t/body" && echo same)" same
+check "draft: removed once sent"        "$([ -e "$d" ] && echo kept || echo gone)" gone
+mv "$t/in.bak" "$t/in"
+check "draft: then the limit applies"   "$(send z --title more)" 1
 exit $fail

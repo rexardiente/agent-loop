@@ -77,6 +77,22 @@ block 'chmod -x .git/hooks/pre-push'
 block 'echo "" > .git/hooks/pre-push'
 block 'bash scripts/install-git-hook.sh --uninstall'
 allow 'bash scripts/install-git-hook.sh'
+# reading about the hook is fine; anything that could also run or write isn't
+allow 'grep -n core.hooksPath README.md'
+allow "rg 'core.hooksPath|hooks/pre-push' docs"
+block 'grep core.hooksPath README.md; git config core.hooksPath /x'
+block 'grep core.hooksPath README.md && rm .git/hooks/pre-push'
+block 'grep x y | tee .git/hooks/pre-push'
+block 'grep x y > .git/hooks/pre-push'
+block 'grep "$(rm .git/hooks/pre-push)" y'
+block 'grep "`rm .git/hooks/pre-push`" y'
+block 'grep <(rm .git/hooks/pre-push) y'
+block 'grep a#; rm .git/hooks/pre-push'
+block 'rg --p"re" ./x core.hooksPath'
+block 'X=1 grep core.hooksPath y'
+block $'grep x y\nrm .git/hooks/pre-push'
+block $'bash <<E\nbash scripts/install-git-hook.sh --uninstall\nE'
+block $'python3 - <<E\nprint("install-git-hook.sh --uninstall")\nE'
 # gh api writes that move a protected branch without a push
 block 'gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc'
 block 'gh api --method=PATCH /repos/o/r/git/refs/heads/development -f sha=abc'
@@ -205,4 +221,8 @@ check "agent edits it into settings: blocked"      "$(ge '{"file_path":"/x/.clau
 check "ordinary edit: allowed"                     "$(ge '{"file_path":"/x/a.ts","old_string":"a","new_string":"b"}')" 0
 msg=$(CMD='gh pr merge 12' python3 -c 'import json,os; print(json.dumps({"tool_input":{"command":os.environ["CMD"]},"cwd":os.getcwd()}))' | python3 "$guard" 2>&1 >/dev/null)
 check "block message tells the person how"         "$(echo "$msg" | grep -c 'AGENT_LOOP_ALLOW_MERGE=1')" 1
+msg=$(CMD='echo "install-git-hook.sh --uninstall" >> notes.md' python3 -c 'import json,os; print(json.dumps({"tool_input":{"command":os.environ["CMD"]},"cwd":os.getcwd()}))' | python3 "$guard" 2>&1 >/dev/null)
+check "hook block message: what matched"           "$(echo "$msg" | grep -c 'matched: install-git-hook.sh --uninstall')" 1
+check "hook block message: notes go through Edit"  "$(echo "$msg" | grep -c 'use the Edit or Write tool')" 1
+check "hook block message: no push advice"         "$(echo "$msg" | grep -c 'feature branch')" 0
 exit $fail
