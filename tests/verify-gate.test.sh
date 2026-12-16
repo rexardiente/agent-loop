@@ -101,4 +101,8 @@ check "registry: names it"                         "$(grep -c "$(basename "$sr")
 chmod -x "$sr/.claude/verify.sh"
 check "chmod -x verify.sh: gate still runs"         "$(printf '{"session_id":"x1"}' | CLAUDE_PROJECT_DIR="$sr" bash "$gate" >/dev/null 2>&1; echo $?)" 2
 unset AGENT_LOOP_STATE; rm -rf "$sr"
+# the agent is pointed at send-feedback only on its last attempt
+cd "$t"; hint() { printf '{"session_id":"h"}' | AGENT_LOOP_MAX_RETRIES=2 bash "$gate" 2>&1 | grep -c send-feedback; }
+check "feedback hint: not before the last attempt" "$(hint)" 0
+check "feedback hint: on the last attempt"         "$(hint)" 1
 exit $fail

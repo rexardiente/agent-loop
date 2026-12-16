@@ -49,4 +49,4 @@ Lead with the trust rate and the two or three changes that matter most, each wit
 
 Some findings are the plugin's fault, not the repo's. For example: the gate blocks for work that isn't the session's, `ship-pr` stops without a decision, or a guard blocks a harmless command. List these separately as plugin issues, written so they contain no repo names, code or business details.
 
-Don't file them anywhere yourself: the agent-loop repo is public, and this report comes from private repos. Give the text to the person to pass on.
+Report the most important one with the `send-feedback` skill, and list the rest for the person. Never post to the public agent-loop repo yourself: this report comes from private repos.

@@ -10,6 +10,7 @@ The team's high-trust coding loop, as one Claude Code plugin: **agent writes goo
 | `agents/verifier.md` | Read-only, fresh-eyes reviewer (Sonnet). Checks the change against the task **and against your hard rules**: the `CLAUDE.md`/`AGENTS.md` files from the repo up through the workspace, plus the rule entries that `.memory/INDEX.md` points to. It finds bugs and catches weakened tests. A broken rule is a FAIL even when every check passes, and the report names the rule and its file. It reads memory selectively and never copies confidential facts into its report. |
 | `skills/onboard-repo/` | Sets a repo up: reads the stack, CI, docs and PR history, asks only what it can't tell, writes `.claude/`, then **proves** it in a throwaway worktree (checks pass, change no files, and catch planted errors; risky paths match real files) and ships it as a `needs-human` PR. Say *"onboard this repo to agent-loop"*. |
 | `skills/tune-repo/` | After a few weeks: reads the gate log and the agent PRs on GitHub (trust rate, fix-ups, flaky checks, which `needs-human` reasons ever mattered) and suggests changes to that repo's setup. Say *"tune agent-loop for this repo"*. |
+| `skills/send-feedback/` | When agent-loop itself misbehaves or doesn't support a stack, the agent reports it: to your private inbox if you set one up, otherwise as a draft for you to post. See **Feedback** below. |
 | `skills/definition-of-done/` | The shared bar for "good code" and "done". |
 | `skills/ship-pr/` | The only way the agent ships. It opens the PR and **merges routine changes**. If the repo has its own CI, it **waits for CI to pass** before merging (failed or stuck CI → `needs-human`). Risky ones (schema, infra, `.claude/`, `.github/`, large diffs, missing or failing checks) get a `needs-human` label and wait for you. A hook blocks direct `gh pr merge`. |
 | `hooks/run-limited.sh` | **Machine safety.** Every check run goes through it: only one run per machine at a time (parallel sessions queue), low CPU priority, worker and heap caps (`AGENT_LOOP_CPUS` = half the cores, `AGENT_LOOP_HEAP_MB` = a quarter of RAM, max 4 GB) for `verify.sh` to use. On Linux with systemd it adds hard caps of 50% CPU and 50% RAM. macOS has no per-process RAM cap, so there the worker and heap caps are what hold. |
@@ -108,6 +109,17 @@ Hosts: GitHub only (`gh`). Other git hosts are out of scope.
 - `AGENT_LOOP_CPUS`, `AGENT_LOOP_HEAP_MB`: override the resource caps.
 - State lives in `.git/agent-loop/` (never committed).
 
+## Feedback
+
+Agents report problems in agent-loop itself with the `send-feedback` skill, at most once per session. The gate suggests it on the last failed attempt, and `ship-pr` when it stops on an unexplained error.
+
+- **With a private inbox**, reports are filed automatically. Set it once per machine: `git config --global agent-loop.feedbackRepo OWNER/NAME`. The repo must be private and the active `gh` account needs access to it.
+- **Without one**, or if it can't be reached, nothing is sent. The agent shows a draft and the command to post it yourself.
+
+Common secret formats, emails and home folder names are stripped, but names and business details can't be detected reliably, so read a draft before posting it publicly.
+
+For maintainers: move useful reports to the public repo in cleaned-up form, and label the ones you want built `accepted`. Agents should only work on issues with that label, since anyone can write instructions into a public issue.
+
 ## Update everyone
 
 Bump `version` in `.claude-plugin/plugin.json`, then push. Teammates get the update through `/plugin marketplace update agent-loop`, or automatically if auto-update is on.
@@ -124,6 +136,7 @@ bash tests/git-pre-push.test.sh
 bash tests/track-touched.test.sh
 bash tests/worktree.test.sh
 bash tests/review.test.sh
+bash tests/feedback.test.sh
 ```
 
 ## Measure trust, not volume
