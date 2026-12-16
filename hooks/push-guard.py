@@ -44,8 +44,11 @@ SETUP_WRITE = re.compile(
     r"|\bcp\b[^;&|]*\.claude/" + SETUP_NAMES + r"\s*($|[;&|)])|>\s*['\"]?[^\s;&|]*\.claude/" + SETUP_NAMES)
 # git clean -x/-X deletes ignored files, a local setup included.
 CLEAN_IGNORED = re.compile(r"\bgit\b[^;&|]*\bclean\b[^;&|]*\s-\w*[xX]")
-HOOKS_OFF = re.compile(r"core\.hookspath|hooks/pre-push\b|install-git-hook\.sh\b.*--uninstall", re.I)
+HOOKS_OFF = re.compile(r"core\.hookspath|hooks/(?:pre-push|agent-loop-push-guard)\b|install-git-hook\.sh\b.*--uninstall", re.I)
 GRAPHQL_WRITES = re.compile(r"\b(mergePullRequest|enablePullRequestAutoMerge|updateRefs?|createCommitOnBranch|mergeBranch)\b")
+GH_MERGE_VALUE_OPTS = {"-R", "--repo", "-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email",
+                       "--match-head-commit"}
+MERGE_UNCLEAR = "merges a pull request without a clear target"
 TAMPER = "can switch off the git pre-push hook"
 PUSH_VALUE_OPTS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
 DYNAMIC = "dynamic"
@@ -246,20 +249,55 @@ def push_targets(args, d):
     return out
 
 
+# Quoted text, escapes, or a comment: # starts one only at the start of a word.
+COMMENT = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.|(?:(?<=[\s;&|()])|^)#.*""")
+
+
+def split_line(line):
+    """The simple commands on one line, as token lists. ValueError on an unbalanced quote."""
+    lex = shlex.shlex(line, posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    lex.commenters = ""  # shlex would also cut at a # inside a word, hiding the rest of the line
+    out, seg = [], []
+    for tok in lex:
+        if tok and set(tok) <= SEPARATORS:
+            if seg:
+                out.append(seg)
+            seg = []
+        else:
+            seg.append(tok)
+    return out + [seg] if seg else out
+
+
+def uncomment(line):
+    return COMMENT.sub(lambda m: "" if m.group(0).startswith("#") else m.group(0), line)
+
+
+def command_lines(cmd):
+    return cmd.replace("\\\n", " ").splitlines()
+
+
 def segments(cmd):
-    for line in cmd.splitlines():
-        lex = shlex.shlex(line, posix=True, punctuation_chars=True)
-        lex.whitespace_split = True
-        seg = []
-        for tok in lex:
-            if tok and set(tok) <= SEPARATORS:
-                if seg:
-                    yield seg
-                seg = []
-            else:
-                seg.append(tok)
-        if seg:
-            yield seg
+    """The simple commands in cmd. ValueError when a line leaves a quote open: track-touched.py
+    relies on that to mark every repo. The guard itself uses readings()."""
+    return [seg for line in command_lines(cmd) for seg in split_line(uncomment(line))]
+
+
+def readings(cmd):
+    """Ways to read a command, each a list of simple commands; every one must pass. Normally one.
+    A quote left open on a line (a multi-line commit message, an apostrophe in a comment) makes it
+    unclear what is text, so the command is also read with all quotes dropped: a push after such a
+    message is seen. The cost: a message line that itself reads `git push origin main` is blocked."""
+    lines, unclear, first = command_lines(cmd), False, []
+    bare = [split_line(re.sub(r"[\"'\\]", " ", line)) for line in lines]
+    for line, plain in zip(lines, bare):
+        try:
+            split_line(line)
+            first += split_line(uncomment(line))
+        except ValueError:
+            unclear = True
+            first += plain
+    return [first, [seg for plain in bare for seg in plain]] if unclear else [first]
 
 
 def nested(seg):
@@ -337,6 +375,44 @@ def gh_api_write(args, prot):
     return None
 
 
+def switch_merge(seg, fed, cmd, d):
+    """With the merge switch on: why this merge still needs a person, or None. The switch doesn't
+    cover protected branches other than the ship-base (main in a git-flow repo is production).
+    Anything that leaves the PR or its base unclear is blocked."""
+    pos, k = [], 1
+    while k < len(seg):
+        if seg[k] in GH_MERGE_VALUE_OPTS:
+            k += 2
+            continue
+        if not seg[k].startswith("-"):
+            pos.append(seg[k])
+        k += 1
+    if fed or len(pos) != 3 or re.search(r"[$`]", pos[2]) or re.search(r"\bpr\s+edit\b", cmd):
+        return MERGE_UNCLEAR + "; run `gh pr merge <number>` on its own, with the PR number spelled out"
+    named = named_repo(seg, {})
+    try:
+        # Must finish well inside this hook's timeout in hooks.json: a hook that times out doesn't block.
+        p = subprocess.run(["gh", "pr", "view", pos[2], *(["-R", named] if named else []), "--json", "baseRefName",
+                            "-q", ".baseRefName"], cwd=d, capture_output=True, text=True, timeout=10)
+        base = p.stdout.strip() if p.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        base = ""
+    if not base:
+        return MERGE_UNCLEAR + ": GitHub didn't return its base branch"
+    top, ship = git(d, "rev-parse", "--show-toplevel"), None
+    try:
+        with open(setup_path(top, "ship-base")) as fh:
+            ship = next((l.strip() for l in fh if l.strip() and not l.strip().startswith("#")), None)
+    except OSError:
+        pass
+    # As ship-pr: no ship-base means the default branch, unless the repo looks git-flow.
+    if not ship and not any(git(d, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{b}") for b in ("develop", "development")):
+        ship = git(d, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD").split("/", 1)[-1]
+    if base != ship and any(fnmatch.fnmatchcase(base, p) for p in protected(d)):
+        return f"merges a pull request into protected branch '{base}', which the merge switch doesn't cover"
+    return None
+
+
 def gh_positionals(seg):
     """gh's subcommand words, skipping flags and their values (-R x)."""
     out, k = [], 1
@@ -351,15 +427,30 @@ def gh_positionals(seg):
     return out
 
 
+def hook_edit(tool_input, cwd, root):
+    """Why this file edit can switch off the git pre-push hook, or None: the installed hook, the
+    guard copy it loads, or core.hooksPath written into a git config file."""
+    path = tool_input.get("file_path") or tool_input.get("notebook_path")
+    if not path:
+        return None
+    path = os.path.join(cwd, os.path.expanduser(path))
+    for p in (os.path.normpath(path), os.path.realpath(path)):
+        low = p.lower()  # macOS file names ignore case
+        hook = re.search(r"/\.git/(?:.*/)?hooks/(?:pre-push|agent-loop-)", low)
+        config = re.search(r"/\.git/(?:.*/)?config(?:\.worktree)?$|/\.gitconfig$|/git/config$", low)
+        if hook or (config and "hookspath" in json.dumps(tool_input).lower()):
+            repo = p[:low.index("/.git/")] if "/.git/" in low else cwd
+            if opted(repo) or workspace_opted(root) or workspace_opted(cwd):
+                return f"{TAMPER} (edits {path})"
+    return None
+
+
 def plain_search(cmd):
     """A single grep or rg and nothing else, so it can only read. Anything that could run or
-    write more doesn't count: rg --pre, substitutions, redirects, and # (shlex drops what follows it)."""
-    if re.search(r"[\n`#${<>]", cmd):
+    write more doesn't count: rg --pre, substitutions, redirects."""
+    if re.search(r"[\n`${<>]", cmd):
         return False
-    try:
-        segs = list(segments(cmd))
-    except ValueError:
-        return False
+    segs = readings(cmd)[0]
     return (len(segs) == 1 and segs[0][0] in ("grep", "egrep", "fgrep", "rg")
             and not any(a.startswith("--pre") for a in segs[0]))
 
@@ -375,60 +466,68 @@ def check(cmd, cwd, root=None):
     # GH_REPO set anywhere in the command (export GH_REPO=..; env GH_REPO=.. gh ..) counts.
     m = re.search(r"\bGH_REPO=['\"]?([^\s;&|'\"]+)", cmd)
     gh_repo = m.group(1) if m else None
-    d = cwd
-    for seg in segments(cmd):
-        seg, fed, env = unwrap(seg)
-        if gh_repo and "GH_REPO" not in env:
-            env["GH_REPO"] = gh_repo
-        if not seg:
-            continue
-        if seg[0] == "cd" and len(seg) > 1:
-            d = os.path.join(d, os.path.expanduser(seg[1]))
-            continue
-        inner = nested(seg)
-        if inner is not None:
-            reason = check(inner, d, root)
-            if reason:
-                return reason
-            continue
-        if os.path.basename(seg[0]) == "gh" and gh_positionals(seg)[:2] == ["pr", "merge"]:
-            if not ALLOW_MERGE and gh_target(seg, env, d, root)[0]:
-                return "merges a pull request directly; ship with the ship-pr skill, which merges routine changes and hands risky ones to a human"
-            continue
-        if os.path.basename(seg[0]) == "gh" and gh_positionals(seg)[:1] == ["api"]:
-            applies, path = gh_target(seg, env, d, root)
-            if not applies:
+    for segs in readings(cmd):
+        d = cwd
+        for seg in segs:
+            seg, fed, env = unwrap(seg)
+            if gh_repo and "GH_REPO" not in env:
+                env["GH_REPO"] = gh_repo
+            if not seg:
                 continue
-            reason = gh_api_write(seg[seg.index("api") + 1:], protected(path))
-            if reason:
-                return reason
-            continue
-        if os.path.basename(seg[0]) != "git":
-            continue
-        gd, j = d, 1
-        while j < len(seg) and seg[j].startswith("-"):
-            if seg[j] == "-C" and j + 1 < len(seg):
-                gd = os.path.join(d, os.path.expanduser(seg[j + 1]))
-                j += 2
-            elif seg[j] in GIT_VALUE_OPTS:
-                if seg[j] == "-c" and j + 1 < len(seg) and seg[j + 1].lower().startswith("core.hookspath"):
-                    return "overrides core.hooksPath, which switches off the git pre-push hook"
-                j += 2
-            else:
-                j += 1
-        if j >= len(seg) or seg[j] != "push" or not opted(gd):
-            continue
-        if "--no-verify" in seg[j + 1:]:
-            return "skips git hooks (--no-verify)"
-        targets = push_targets(seg[j + 1:], gd)
-        if targets is None:
-            return "pushes every branch (--all/--mirror)"
-        if targets == DYNAMIC or fed:
-            return "pushes to a branch only known at run time ($VAR, $(...) or xargs); name the branch"
-        prot = protected(gd)
-        for t in targets:
-            if any(fnmatch.fnmatchcase(t, p) for p in prot):
-                return f"pushes to protected branch '{t}'"
+            if seg[0] == "cd" and len(seg) > 1:
+                d = os.path.join(d, os.path.expanduser(seg[1]))
+                continue
+            inner = nested(seg)
+            if inner is not None:
+                reason = check(inner, d, root)
+                if reason:
+                    return reason
+                continue
+            if os.path.basename(seg[0]) == "gh" and gh_positionals(seg)[:2] == ["pr", "merge"]:
+                applies, path = gh_target(seg, env, d, root)
+                if applies and not ALLOW_MERGE:
+                    return "merges a pull request directly; ship with the ship-pr skill, which merges routine changes and hands risky ones to a human"
+                if applies:
+                    if "GH_REPO" in env and named_repo(seg, {}) is None:
+                        seg = [*seg, "-R", env["GH_REPO"]]
+                    reason = switch_merge(seg, fed, cmd, path)
+                    if reason:
+                        return reason
+                continue
+            if os.path.basename(seg[0]) == "gh" and gh_positionals(seg)[:1] == ["api"]:
+                applies, path = gh_target(seg, env, d, root)
+                if not applies:
+                    continue
+                reason = gh_api_write(seg[seg.index("api") + 1:], protected(path))
+                if reason:
+                    return reason
+                continue
+            if os.path.basename(seg[0]) != "git":
+                continue
+            gd, j = d, 1
+            while j < len(seg) and seg[j].startswith("-"):
+                if seg[j] == "-C" and j + 1 < len(seg):
+                    gd = os.path.join(d, os.path.expanduser(seg[j + 1]))
+                    j += 2
+                elif seg[j] in GIT_VALUE_OPTS:
+                    if seg[j] == "-c" and j + 1 < len(seg) and seg[j + 1].lower().startswith("core.hookspath"):
+                        return "overrides core.hooksPath, which switches off the git pre-push hook"
+                    j += 2
+                else:
+                    j += 1
+            if j >= len(seg) or seg[j] != "push" or not opted(gd):
+                continue
+            if "--no-verify" in seg[j + 1:]:
+                return "skips git hooks (--no-verify)"
+            targets = push_targets(seg[j + 1:], gd)
+            if targets is None:
+                return "pushes every branch (--all/--mirror)"
+            if targets == DYNAMIC or fed:
+                return "pushes to a branch only known at run time ($VAR, $(...) or xargs); name the branch"
+            prot = protected(gd)
+            for t in targets:
+                if any(fnmatch.fnmatchcase(t, p) for p in prot):
+                    return f"pushes to protected branch '{t}'"
     return None
 
 
@@ -452,13 +551,17 @@ def main():
                   file=sys.stderr)
             return 2
         cmd = tool_input.get("command") or ""
-        reason = check(cmd, cwd)
+        reason = hook_edit(tool_input, cwd, os.environ.get("CLAUDE_PROJECT_DIR") or cwd) or check(cmd, cwd)
     except (ValueError, TypeError):
-        return 0  # unparseable command (e.g. unbalanced quotes): let the shell report it
+        return 0  # not a hook call this guard understands
     if reason and reason.startswith(TAMPER):
-        print(f"agent-loop: blocked, this {reason}. Only a person may change that hook. If you are only writing "
-              "notes or docs that mention it, use the Edit or Write tool: shell text can't be told apart from "
-              "a command that runs.", file=sys.stderr)
+        print(f"agent-loop: blocked, this {reason}. Only a person may change that hook."
+              + (" If you are only writing notes or docs that mention it, use the Edit or Write tool: shell text "
+                 "can't be told apart from a command that runs." if cmd else ""), file=sys.stderr)
+        return 2
+    if reason and ALLOW_MERGE and reason.startswith("merges a pull request"):
+        print(f"agent-loop: blocked, this {reason}. If the target is protected, give the person the command to run "
+              "themselves: ! gh pr merge <number> -R <owner/repo>", file=sys.stderr)
         return 2
     if reason:
         hint = (" A person can allow merges for one session by starting it with "

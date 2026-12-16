@@ -17,7 +17,7 @@ Use this only after the `definition-of-done` skill is satisfied.
 4. Report the outcome as the script prints it:
    - **routine:** the PR was merged. Give the link.
    - **needs-human:** the PR is open with the `needs-human` label. Give the link and each reason. Do not try to get around a reason, e.g. by splitting the change to slip under the size limit or editing `.claude/risky-paths`. If the person asks you to merge it:
-     - Session started with `AGENT_LOOP_ALLOW_MERGE=1`: merge that PR only, and say which reasons you are overriding on their word.
+     - Session started with `AGENT_LOOP_ALLOW_MERGE=1`: merge that PR only, and say which reasons you are overriding on their word. Merge it by number, as a command on its own. A PR into a protected branch other than the ship-base is still blocked: hand over the command as below.
      - Any other session: their ask isn't enough, because the guard blocks you. Give them the command to run themselves, `! gh pr merge <number> -R <owner/repo> --squash` (or the merge method the repo uses), with the reasons they are overriding.
    - **neither, with an error:** if the message doesn't tell you what to fix (uncommitted changes, wrong branch, someone's fix-ups), ship-pr itself broke. Tell the person, then use the `send-feedback` skill.
 

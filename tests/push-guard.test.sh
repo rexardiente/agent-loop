@@ -209,6 +209,14 @@ ge() { # tool_input json -> guard exit
   printf '%s' "$1" | python3 -c 'import json,sys; print(json.dumps({"tool_name":"Edit","tool_input":json.load(sys.stdin),"cwd":"/"}))' \
     | python3 "$guard" 2>/dev/null; echo $?
 }
+# Fake gh for the switch's base lookup: PR 15 goes into main, any other into $FAKE_BASE (empty: lookup fails).
+mkdir "$t/bin"; cat > "$t/bin/gh" <<'GH'
+#!/bin/sh
+echo "$*" >> "$GHLOG"
+[ "$3" = 15 ] && { echo main; exit; }
+[ -n "$FAKE_BASE" ] && echo "$FAKE_BASE"
+GH
+chmod +x "$t/bin/gh"; export PATH="$t/bin:$PATH" FAKE_BASE=development GHLOG="$t/ghlog"
 check "switch off: gh pr merge blocked"            "$(gm 'gh pr merge 12 --squash')" 2
 check "switch on: gh pr merge allowed"             "$(gm 'gh pr merge 12 --squash' 1)" 0
 check "switch = 0: still blocked"                  "$(gm 'gh pr merge 12' 0)" 2
@@ -225,4 +233,57 @@ msg=$(CMD='echo "install-git-hook.sh --uninstall" >> notes.md' python3 -c 'impor
 check "hook block message: what matched"           "$(echo "$msg" | grep -c 'matched: install-git-hook.sh --uninstall')" 1
 check "hook block message: notes go through Edit"  "$(echo "$msg" | grep -c 'use the Edit or Write tool')" 1
 check "hook block message: no push advice"         "$(echo "$msg" | grep -c 'feature branch')" 0
+# the switch doesn't cover a protected branch other than the ship-base (development here)
+sw() { check "switch on, $1: $2" "$(gm "$2" 1)" "$3"; }
+sw "into main"            'gh pr merge 15' 2
+sw "into main, nested"    "bash -c 'gh pr merge 15'" 2
+sw "subject isn't the PR" 'gh pr merge --subject 12 15' 2
+sw "subject isn't the PR" 'gh pr merge -t 15 12 --squash' 0
+sw "grouped flags"        'gh pr merge -st 12 15' 2
+sw "no PR named"          'gh pr merge --squash' 2
+sw "PR known at run time" 'gh pr merge $N' 2
+sw "PR from xargs"        'echo 15 | xargs gh pr merge' 2
+sw "retargeted first"     'gh pr edit 12 --base main && gh pr merge 12' 2
+sw "repo named"           'gh pr merge 12 -R o/r --squash' 0
+check "switch on: looks up the named repo"         "$(tail -1 "$GHLOG" | grep -c '^pr view 12 -R o/r ')" 1
+sw "repo from GH_REPO"    'GH_REPO=o/r gh pr merge 15' 2
+check "switch on: lookup fails, blocked"           "$(FAKE_BASE= gm 'gh pr merge 12' 1)" 2
+check "switch on: unprotected base allowed"        "$(FAKE_BASE=feat/x gm 'gh pr merge 12' 1)" 0
+mv .claude/ship-base "$t/sb"
+check "no ship-base, trunk repo: main allowed"     "$(gm 'gh pr merge 15' 1)" 0
+git update-ref refs/remotes/origin/development HEAD
+check "no ship-base, git-flow repo: main blocked"  "$(gm 'gh pr merge 15' 1)" 2
+check "no ship-base, git-flow: development allowed" "$(gm 'gh pr merge 12' 1)" 0
+git update-ref -d refs/remotes/origin/development
+echo main > .claude/ship-base; check "ship-base main: main allowed" "$(gm 'gh pr merge 15' 1)" 0
+mv "$t/sb" .claude/ship-base
+check "guard's hook timeout outlasts the lookup"   "$(python3 -c 'import json,sys; print([h["timeout"] for e in json.load(open(sys.argv[1]))["hooks"]["PreToolUse"] for h in e["hooks"] if "push-guard" in h["command"]][0] >= 20)' "$here/hooks/hooks.json")" True
+# text that used to hide the rest of the command
+block 'echo a#b; git push origin main'
+block $'git commit -m "one\ntwo" && git push origin main'
+block $'git commit -m "one\n\nit\'s two" && git push origin main'
+block $'git commit -m "one\nmid" && git push origin main && git commit -m "three\nfour"'
+block $'git commit -m "one\ntwo" && gh pr merge 5'
+block $'git push \\\n  origin main'
+block $'# don\'t worry\ngit push origin main'
+block $'# don\'t\ngit push origin main\n# can\'t'
+block 'echo "#"; git push origin main'
+block $'echo "a\n b # c" && git push origin main'
+allow $'git commit -m "one\n\ntwo: don\'t push to main" && git push origin feat'
+allow 'git push origin feat # not main'
+allow $'# then git push origin main\ngit status'
+allow $'gh pr create --title x --body "It\'s done.\n\n- pushes to main are blocked"'
+# file edits that switch off the git pre-push hook
+w="$PWD"; mkdir -p "$t/plain"; git init -q "$t/plain"; ln -s "$w/.git/hooks" "$t/hk"
+ed() { check "edit $1" "$(ge "{\"file_path\":\"$2\",\"content\":\"$3\"}")" "$4"; }
+ed "pre-push: blocked"                      "$w/.git/hooks/pre-push" "exit 0" 2
+ed "PRE-PUSH, dotted path: blocked"         "$w/src/../.git/hooks/PRE-PUSH" "exit 0" 2
+ed "pre-push through a symlink: blocked"    "$t/hk/pre-push" "exit 0" 2
+ed "the guard copy: blocked"                "$w/.git/hooks/agent-loop-push-guard.py" "x" 2
+ed "git config hooksPath: blocked"          "$w/.git/config" "[core] hooksPath = /x" 2
+ed "git config, other key: allowed"         "$w/.git/config" "[user] name = x" 0
+ed "another git hook: allowed"              "$w/.git/hooks/commit-msg" "x" 0
+ed "notes about the hook: allowed"          "$w/notes.md" "install-git-hook.sh --uninstall, .git/hooks/pre-push" 0
+ed "repo not opted in: allowed"             "$t/plain/.git/hooks/pre-push" "x" 0
+block 'rm .git/hooks/agent-loop-push-guard.py'
 exit $fail
