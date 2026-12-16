@@ -18,6 +18,7 @@ SEPARATORS = set("();<>|&")
 SHELLS = {"bash", "sh", "zsh", "dash"}
 WRAPPERS = {"env", "command", "builtin", "exec", "nohup", "time", "nice", "ionice", "sudo", "doas",
             "stdbuf", "timeout", "xargs", "caffeinate", "chronic", "unbuffer"}
+KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{"}  # shell words in front of a command
 GH_API_VALUE_OPTS = {"-X", "--method", "-H", "--header", "-f", "--raw-field", "-F", "--field",
                      "--input", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "-p", "--preview"}
 # Ways to switch off the git pre-push hook (scripts/install-git-hook.sh), which only acts when CLAUDECODE=1.
@@ -237,7 +238,7 @@ def push_targets(args, d):
         return [current]  # bare `git push [remote]` pushes the current branch
     out = []
     for r in refspecs:
-        r = r.lstrip("+")
+        r = re.sub(r"\$\{[^}]*\}", "$", r.lstrip("+"))  # the ":" in ${B:-main} doesn't split a refspec
         dst = r.split(":", 1)[1] if ":" in r else r
         if "$" in dst or "`" in dst:
             return DYNAMIC
@@ -253,13 +254,20 @@ def push_targets(args, d):
 COMMENT = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.|(?:(?<=[\s;&|()])|^)#.*""")
 
 
-def split_line(line):
-    """The simple commands on one line, as token lists. ValueError on an unbalanced quote."""
-    lex = shlex.shlex(line, posix=True, punctuation_chars=True)
+def split_tokens(line, operators="();<>|&"):
+    """Words and operators. ValueError on an unbalanced quote. With a newline among the operators
+    it reads a whole command, quotes spanning lines included."""
+    lex = shlex.shlex(line, posix=True, punctuation_chars=operators)
+    lex.whitespace = "".join(c for c in " \t\r\n" if c not in operators)
     lex.whitespace_split = True
     lex.commenters = ""  # shlex would also cut at a # inside a word, hiding the rest of the line
+    return list(lex)
+
+
+def split_line(line):
+    """The simple commands on one line, as token lists. ValueError on an unbalanced quote."""
     out, seg = [], []
-    for tok in lex:
+    for tok in split_tokens(line):
         if tok and set(tok) <= SEPARATORS:
             if seg:
                 out.append(seg)
@@ -318,7 +326,9 @@ def unwrap(seg):
     env holds assignments in front of the command (GH_REPO=...)."""
     fed, env = False, {}
     while seg:
-        if "=" in seg[0] and not seg[0].startswith("-"):
+        if seg[0] in KEYWORDS:
+            seg = seg[1:]  # then git push
+        elif "=" in seg[0] and not seg[0].startswith("-"):
             k_, v_ = seg[0].split("=", 1)
             env[k_] = v_
             seg = seg[1:]  # FOO=1 git push
@@ -445,14 +455,129 @@ def hook_edit(tool_input, cwd, root):
     return None
 
 
-def plain_search(cmd):
-    """A single grep or rg and nothing else, so it can only read. Anything that could run or
-    write more doesn't count: rg --pre, substitutions, redirects."""
-    if re.search(r"[\n`${<>]", cmd):
+# Text that has to do with switching the pre-push hook off.
+HOOK_WORDS = re.compile(r"core\.hookspath|hooks/(?:pre-push|agent-loop-push-guard)\b|install-git-hook\.sh|CLAUDECODE", re.I)
+# Commands that can only read and print, whatever their options (sort, uniq, sed, rg, find and git
+# are judged in reads()).
+READERS = {"ls", "cat", "head", "tail", "grep", "egrep", "fgrep", "wc", "echo", "printf", "which", "type", "stat",
+           "diff", "cmp", "jq", "cut", "tr", "true", "pwd", "test", "[", "[["}
+OPERATOR = re.compile(r"<<<|<<|>>|>&|&>>|&>|>\||&&|\|\||\|&|[()|;&<>\n]")
+
+
+def runs_hook(seg):
+    """Runs a pre-push hook by hand (many repos keep their test run in .githooks/pre-push)."""
+    if seg and seg[0] in SHELLS:
+        seg = [a for k, a in enumerate(seg) if k and (a not in ("-n", "-x", "-e"))]
+    return bool(seg) and re.fullmatch(r"[\w./~-]*hooks/pre-push", seg[0]) is not None
+
+
+def reads(seg):
+    """This simple command can only read and print, or records and describes work (git add and
+    commit, gh pr and issue), or runs a hook. None of these can switch a hook or the switch."""
+    while seg and seg[0] in KEYWORDS:
+        seg = seg[1:]
+    if not seg:
+        return True
+    name, args = seg[0], seg[1:]
+    words = [a for a in args if not a.startswith("-")]
+    if name in READERS or runs_hook(seg):
+        return True
+    if name == "gh":
+        return gh_positionals(seg)[:1] in (["pr"], ["issue"], ["run"])
+    if name == "rg":
+        return not any(a.startswith("--pre") for a in args)
+    if name == "sort":
+        return not any(re.match(r"-\w*o|--o", a) for a in args)
+    if name == "uniq":
+        return not words  # its second argument is an output file
+    if name == "sed":  # printing line ranges only: sed scripts can write files
+        return "-n" in args and bool(words) and re.fullmatch(r"[\d,$;p ]+", words[0]) is not None \
+            and all(a in ("-n", "-E") for a in args if a.startswith("-"))
+    if name == "find":
+        return not any(re.match(r"-(delete|exec|ok|fprint|fls)", a) for a in args)
+    if name == "git":
+        if args[:1] == ["-C"]:
+            args = args[2:]
+        if args[:1] == ["config"]:
+            words = [a for a in args[1:] if not a.startswith("-")]
+            flags = {a for a in args[1:] if a.startswith("-")}
+            return len(words[1:] if words[:1] == ["get"] else words) <= 1 and flags <= {
+                "--get", "--get-all", "--list", "-l", "--show-origin", "--show-scope", "--local", "--global",
+                "--system", "--worktree"}
+        if args[:1] in (["add"], ["commit"]):
+            return True
+        return bool(args) and args[0] in ("status", "log", "diff", "show", "rev-parse", "ls-files", "blame", "grep") \
+            and not any(re.match(r"-O|--o", a) for a in args)
+    return False
+
+
+def only_reads(cmd, words):
+    """Every part of cmd that mentions `words` (a regex) only reads and prints it. A part is a whole
+    pipeline. False when unsure: heredocs, open quotes, substitutions, text written to a file or
+    handed to a command that could act on it."""
+    def new():
+        return {"segs": [[]], "text": [], "ok": True, "files": []}
+    pipes, pipe, depth, target = [], new(), 0, None
+    lines = command_lines(cmd)
+    try:
+        try:
+            for line in lines:
+                split_tokens(line)
+            lines = [uncomment(line) for line in lines]
+        except ValueError:
+            pass  # a quote spans lines, so a # may be text: leave comments in
+        tokens = split_tokens("\n".join(lines) + "\n;", "();<>|&\n")
+    except ValueError:
         return False
-    segs = readings(cmd)[0]
-    return (len(segs) == 1 and segs[0][0] in ("grep", "egrep", "fgrep", "rg")
-            and not any(a.startswith("--pre") for a in segs[0]))
+    for tok in tokens:
+        if not (tok and set(tok) <= SEPARATORS | {"\n"}):
+            # A mention inside a quote that spans lines may really be a command after a stray apostrophe.
+            if "`" in tok or (words.search(tok) and ("$(" in tok or "\n" in tok)):
+                return False
+            pipe["text"].append(tok)
+            if target:  # where a redirect goes
+                if target != "<" and not (tok in ("/dev/null", "/dev/stdout", "/dev/stderr")
+                                          or (target == ">&" and re.fullmatch(r"\d|-", tok))):
+                    pipe["files"].append(tok)
+                target = None
+            else:
+                pipe["segs"][-1].append(tok)
+            if depth:  # what follows ")" can still read the group's output: ( ... ) | sh
+                pipe["ok"] = False
+            continue
+        for op in OPERATOR.findall(tok):
+            if op.startswith("<<"):
+                return False
+            if op[0] in "<>" or op.startswith("&>"):
+                target = op
+            elif op in ("|", "|&"):
+                pipe["segs"].append([])
+            else:
+                depth = max(0, depth + (op == "(") - (op == ")"))
+                pipes.append(pipe)
+                pipe, target = new(), None
+    for p in pipes:
+        if p["files"] and not (runs_hook(p["segs"][0]) and not words.search(" ".join(p["files"]))):
+            p["ok"] = False  # a hook's own output may go to a log
+        if len(p["segs"]) > 1 and p["segs"][0][:1] in (["}"], ["done"], ["fi"], ["esac"]):
+            return False  # a block's output goes somewhere: can't tell what it carries
+        if words.search(" ".join(p["text"])) and not (p["ok"] and all(reads(x) for x in p["segs"])):
+            return False
+    return True
+
+
+def literals(segs, cmd):
+    """Variables whose value is plain in the command itself: set once, on its own, to fixed text
+    (B=fix/x; git push origin $B), and not set in any other way."""
+    found = {}
+    for seg in segs:
+        if all(re.match(r"[A-Za-z_]\w*=", a) for a in seg):
+            for a in seg:
+                name, value = a.split("=", 1)
+                found.setdefault(name, []).append(value)
+    return {n: v[0] for n, v in found.items()
+            if len(v) == 1 and re.fullmatch(r"[\w./:@-]+", v[0])
+            and len(re.findall(rf"(?<![$\w{{]){n}\b", cmd)) == 1 and not re.search(rf"\$\{{{n}:?=", cmd)}
 
 
 def check(cmd, cwd, root=None):
@@ -461,14 +586,16 @@ def check(cmd, cwd, root=None):
     root = root or os.environ.get("CLAUDE_PROJECT_DIR") or cwd  # the session's folder
     # Pattern first: the workspace scan costs git calls per repo, so only pay it when needed.
     hit = HOOK_TAMPER.search(cmd) or HOOKS_OFF.search(cmd)
-    if hit and not plain_search(cmd) and (workspace_opted(root) or workspace_opted(cwd)):
+    if hit and not only_reads(cmd, HOOK_WORDS) and (workspace_opted(root) or workspace_opted(cwd)):
         return f"{TAMPER} (matched: {' '.join(hit.group(0).split())[:80]})"
     # GH_REPO set anywhere in the command (export GH_REPO=..; env GH_REPO=.. gh ..) counts.
     m = re.search(r"\bGH_REPO=['\"]?([^\s;&|'\"]+)", cmd)
     gh_repo = m.group(1) if m else None
     for segs in readings(cmd):
-        d = cwd
+        d, fixed, known = cwd, literals(segs, cmd), {}
         for seg in segs:
+            known.update((a.split("=", 1)[0], fixed[a.split("=", 1)[0]]) for a in seg if a.split("=", 1)[0] in fixed)
+            seg = [re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda m: known.get(m.group(1) or m.group(2), m.group(0)), a) for a in seg]
             seg, fed, env = unwrap(seg)
             if gh_repo and "GH_REPO" not in env:
                 env["GH_REPO"] = gh_repo
@@ -535,11 +662,13 @@ def main():
     try:
         data = json.load(sys.stdin)
         tool_input = data.get("tool_input") or {}
-        # Only a person may turn the merge switch on: block any command or file edit that names it.
+        # Only a person may turn the merge switch on: block any command that could, and any file edit that names it.
         # shortcut: also blocks editing agent-loop's own docs with the plugin on; spelling the name in
         # pieces gets past it, which only a hostile agent would do.
-        named = next((s for s in SWITCHES if s in json.dumps(tool_input)), None)
-        if named:
+        # Reading it (echo "$NAME", grep NAME docs) is fine.
+        text = tool_input.get("command") or json.dumps(tool_input)
+        named = next((s for s in SWITCHES if s in text), None)
+        if named and not (tool_input.get("command") and only_reads(text, re.compile("|".join(SWITCHES)))):
             print(f"agent-loop: blocked, this mentions {named}, which only a person may set "
                   "(by starting the session with it).", file=sys.stderr)
             return 2
