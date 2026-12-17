@@ -170,13 +170,14 @@ num=${url##*/}
 # If the repo has its own CI, its result is an independent second gate: wait for it.
 ci_wait=${AGENT_LOOP_CI_WAIT:-1800} ci_poll=${AGENT_LOOP_CI_POLL:-20} ci_grace=${AGENT_LOOP_CI_GRACE:-90}
 [ "$ci_poll" -ge 1 ] || ci_poll=1  # 0 would never advance the clock
+[ "$ci_grace" -le "$ci_wait" ] || ci_grace=$ci_wait
 if [ "$decision" = routine ] && [ "$ci_wait" -gt 0 ]; then
   waited=0 counts=
   while :; do
     counts=$(gh pr checks "$branch" --json bucket -q '[.[].bucket]|group_by(.)|map({(.[0]):length})|add // {}' 2>/dev/null || echo '{}')
-    total=$(printf '%s' "$counts" | { grep -oE '[0-9]+' || true; } | awk '{a+=$1} END{print a+0}')
-    if [ "$total" -eq 0 ] && [ "$waited" -ge "$ci_grace" ]; then break; fi  # repo has no CI
-    if [ "$total" -gt 0 ] && ! printf '%s' "$counts" | grep -q '"pending"'; then break; fi
+    # GitHub lists checks one by one: a skipped or fast one can show up, done, before the real CI does.
+    # So never settle before the grace period is over. Still no checks by then: the repo has no CI.
+    if [ "$waited" -ge "$ci_grace" ] && ! printf '%s' "$counts" | grep -q '"pending"'; then break; fi
     if [ "$waited" -ge "$ci_wait" ]; then counts='{"timeout":1}'; break; fi
     sleep "$ci_poll"; waited=$(( waited + ci_poll ))
   done

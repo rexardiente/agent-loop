@@ -39,6 +39,9 @@ run() { # name, checks-sequence, change, expected merged?(yes/no), expected labe
 }
 run "CI registers late, then passes" '{} {} {"pending":2} {"pass":2}' "echo b >> src/a.js" yes no
 run "CI fails"                       '{} {"pending":1} {"fail":1,"pass":1}' "echo c >> src/a.js" no yes
+run "slow CI behind a skipped check, fails" '{"skipping":1} {"skipping":1} {"skipping":1,"pending":1} {"skipping":1,"fail":1}' "echo s >> src/a.js" no yes
+run "slow CI behind a fast check, fails"    '{"pass":1} {"pass":1} {"pass":1,"pending":1} {"pass":1,"fail":1}' "echo f >> src/a.js" no yes
+run "only a skipped check"           '{"skipping":1}' "echo o >> src/a.js" yes no
 run "repo has no CI"                 '{}' "echo d >> src/a.js" yes no
 run "risky change never merges"      '{"pass":1}' "mkdir -p infra; echo x > infra/x.tf" no yes
 # a re-ship must not wipe fix-ups someone pushed to the PR branch, even after a plain fetch
